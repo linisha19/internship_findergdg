@@ -94,7 +94,16 @@ def main() -> None:
 
         st.divider()
         st.caption("System Status")
-        st.write(f"TinyFish API: {'Ready' if cfg.has_tinyfish_key else 'Key Missing'}")
+        tf_test_res = st.session_state.get("tinyfish_test_result")
+        if not cfg.has_tinyfish_key:
+            tf_label = "Key Missing"
+        elif isinstance(tf_test_res, dict) and tf_test_res.get("ok"):
+            tf_label = "Search Connected"
+        elif isinstance(tf_test_res, dict) and not tf_test_res.get("ok"):
+            tf_label = f"Error ({tf_test_res.get('error_category') or 'Failed'})"
+        else:
+            tf_label = "Configured (Unverified)"
+        st.write(f"TinyFish API: {tf_label}")
         llm_test_res = st.session_state.get("llm_test_result")
         if not cfg.has_llm_key:
             llm_label = "Fallback (API Key Missing)"
