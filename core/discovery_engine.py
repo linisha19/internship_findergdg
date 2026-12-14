@@ -230,12 +230,14 @@ class DiscoveryEngine:
             error_summary="; ".join(safe_search_errors[:3]),
         )
 
-        # STEP 4 & 5: TinyFetch first, then selective TinyAgent on dynamic/portal pages
+        # STEP 4 & 5: TinyFetch first (up to 20 URLs), then selective TinyAgent only if needed
         s3 = time.perf_counter()
         visit_limit = max_agent_visits or self.config.max_agent_visits_per_search
-        candidates: List[CandidateListing] = search_batch.candidates[: max(visit_limit, 10)]
+        fetch_cap = min(20, max(visit_limit * 3, 16))
+        candidates: List[CandidateListing] = search_batch.candidates[:fetch_cap]
 
         fetch_outcomes: List[AgentVisitOutcome] = []
+        fetch_extracted = []
         agent_queue: List[CandidateListing] = []
         fetch_errors: List[str] = []
 
@@ -248,7 +250,6 @@ class DiscoveryEngine:
                 on_progress=lambda done, total, msg: _emit(3, f"[{done}/{total}] {msg}"),
             )
             fetch_outcomes = fetch_batch.fetch_outcomes
-            agent_queue = fetch_batch.agent_candidates[:visit_limit]
             tasks_succeeded += fetch_batch.extracted_via_fetch
             tasks_failed += fetch_batch.fetch_failed
             for fe in fetch_batch.errors:
@@ -260,11 +261,28 @@ class DiscoveryEngine:
                 agent_queue = []
                 _emit(3, f"TinyFetch halted due to account error ({fetch_batch.fatal_error_code}); skipping TinyAgent.")
             else:
-                _emit(
-                    3,
-                    f"TinyFetch extracted {fetch_batch.extracted_via_fetch} page(s); "
-                    f"escalating {len(agent_queue)} dynamic/portal URL(s) to TinyAgent.",
+                fetch_extracted = self.extraction_engine.extract_from_outcomes(
+                    fetch_outcomes,
+                    search_mode=mode,
+                    use_llm_enrichment=bool(self.llm_client and self.llm_client.is_configured),
                 )
+                direct_portals = [c for c in fetch_batch.agent_candidates if c.position == 0]
+                if len(fetch_extracted) >= 3 and not direct_portals:
+                    agent_queue = []
+                    _emit(
+                        3,
+                        f"TinyFetch already extracted {len(fetch_extracted)} valid internship(s); "
+                        "skipping paid TinyAgent escalation to save credits and latency.",
+                    )
+                else:
+                    agent_cap = min(visit_limit, 2)
+                    prioritized_agent = direct_portals + [c for c in fetch_batch.agent_candidates if c not in direct_portals]
+                    agent_queue = prioritized_agent[:agent_cap]
+                    _emit(
+                        3,
+                        f"TinyFetch extracted {len(fetch_extracted)} internship(s); "
+                        f"escalating {len(agent_queue)} URL(s) selectively to TinyAgent.",
+                    )
         elif search_batch.fatal_error_code:
             _emit(3, f"Skipped Fetch and TinyAgent due to fatal Search error ({search_batch.fatal_error_code}).")
         else:
@@ -299,14 +317,19 @@ class DiscoveryEngine:
             agent_outcomes = self.agent_engine.visit_candidates(
                 agent_queue,
                 role_hints=profile.preferred_roles,
-                max_visits=visit_limit,
+                max_visits=len(agent_queue),
                 on_progress=_agent_cb,
+            )
+            agent_extracted = self.extraction_engine.extract_from_outcomes(
+                agent_outcomes,
+                search_mode=mode,
+                use_llm_enrichment=bool(self.llm_client and self.llm_client.is_configured),
             )
         else:
             agent_outcomes = []
+            agent_extracted = []
             _emit(4, "No pages required selective TinyAgent browser automation.")
 
-        outcomes = [*fetch_outcomes, *agent_outcomes]
         fetch_ok_count = sum(1 for o in fetch_outcomes if o.ok)
         _record_stage(
             3,
@@ -318,11 +341,7 @@ class DiscoveryEngine:
             error_summary="; ".join(fetch_errors[:3]),
         )
 
-        extracted = self.extraction_engine.extract_from_outcomes(
-            outcomes,
-            search_mode=mode,
-            use_llm_enrichment=bool(self.llm_client and self.llm_client.is_configured),
-        )
+        extracted = [*fetch_extracted, *agent_extracted]
         _emit(4, f"Extracted {len(extracted)} validated internship record(s).", opps=len(extracted))
         s4_processed = len(agent_queue) or len(fetch_outcomes)
         s4_succeeded = agent_ok_count + fetch_ok_count

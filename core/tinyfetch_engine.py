@@ -63,6 +63,27 @@ _APPLY_MARKERS = (
     "application form",
 )
 
+_NON_ESCALATABLE_FETCH_ERRORS = (
+    "page_not_found",
+    "not_found",
+    "404",
+    "bot_blocked",
+    "blocked",
+    "forbidden",
+    "403",
+    "401",
+    "gone",
+    "410",
+)
+
+_SKIP_AGENT_DOMAINS = (
+    "linkedin.com",
+    "indeed.com",
+    "glassdoor.com",
+    "ziprecruiter.com",
+    "naukri.com",
+)
+
 
 @dataclass
 class TinyFetchBatchResult:
@@ -256,11 +277,28 @@ class TinyFetchEngine:
             if fetched is None:
                 batch.fetch_failed += 1
                 err_msg = err_by_url.get(key, "No fetch content returned")
+                err_low = err_msg.lower()
                 batch.errors.append(f"{cand.url}: {err_msg}")
-                batch.agent_candidates.append(cand)
-                batch.escalated_to_agent += 1
-                if on_progress:
-                    on_progress(idx, total, f"Fetch inconclusive ({cand.source_domain}); queued for TinyAgent")
+                is_dead_or_blocked = any(tok in err_low for tok in _NON_ESCALATABLE_FETCH_ERRORS)
+                is_gated_board = any(dom in cand.source_domain.lower() for dom in _SKIP_AGENT_DOMAINS)
+                if is_dead_or_blocked or is_gated_board:
+                    batch.fetch_outcomes.append(
+                        AgentVisitOutcome(
+                            candidate=cand,
+                            ok=False,
+                            error_message=f"Fetch skipped escalation ({err_msg}).",
+                            error_code="PAGE_UNAVAILABLE" if "not_found" in err_low or "404" in err_low else "PAGE_ACCESS_BLOCKED",
+                            blocked_reason="bot_blocked" if "bot" in err_low or is_gated_board else "",
+                            source_channel="fetch",
+                        )
+                    )
+                    if on_progress:
+                        on_progress(idx, total, f"Skipped unavailable/blocked URL ({cand.source_domain})")
+                else:
+                    batch.agent_candidates.append(cand)
+                    batch.escalated_to_agent += 1
+                    if on_progress:
+                        on_progress(idx, total, f"Fetch inconclusive ({cand.source_domain}); queued for TinyAgent")
                 continue
 
             text = (getattr(fetched, "text", None) if not isinstance(fetched, dict) else fetched.get("text")) or ""
@@ -302,10 +340,26 @@ class TinyFetchEngine:
                 continue
 
             if len(text.strip()) < 220 or any(m in low for m in _JS_SHELL_MARKERS) or _is_multi_job_portal_page(cand, text, list(links)):
-                batch.agent_candidates.append(cand)
-                batch.escalated_to_agent += 1
-                if on_progress:
-                    on_progress(idx, total, f"Page requires browser interaction ({cand.source_domain}); queued for TinyAgent")
+                is_gated_board = any(dom in cand.source_domain.lower() for dom in _SKIP_AGENT_DOMAINS)
+                if is_gated_board:
+                    batch.fetch_failed += 1
+                    batch.fetch_outcomes.append(
+                        AgentVisitOutcome(
+                            candidate=cand,
+                            ok=False,
+                            error_message="Job board requires login/browser gate; skipped to conserve TinyAgent credits.",
+                            error_code="PAGE_ACCESS_BLOCKED",
+                            blocked_reason="login_required",
+                            source_channel="fetch",
+                        )
+                    )
+                    if on_progress:
+                        on_progress(idx, total, f"Skipped gated job board ({cand.source_domain})")
+                else:
+                    batch.agent_candidates.append(cand)
+                    batch.escalated_to_agent += 1
+                    if on_progress:
+                        on_progress(idx, total, f"Page requires browser interaction ({cand.source_domain}); queued for TinyAgent")
                 continue
 
             batch.fetch_succeeded += 1

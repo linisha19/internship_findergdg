@@ -128,13 +128,23 @@ def render_laptop_preview(
         else "No profile saved yet"
     )
 
+    tf_test_res = st.session_state.get("tinyfish_test_result")
+    if not cfg.has_tinyfish_key:
+        tf_badge_txt = "KEY MISSING"
+    elif isinstance(tf_test_res, dict) and tf_test_res.get("ok"):
+        tf_badge_txt = "CONNECTED"
+    elif isinstance(tf_test_res, dict) and not tf_test_res.get("ok"):
+        tf_badge_txt = "AUTH ERROR"
+    else:
+        tf_badge_txt = "CONFIGURED"
+
     st.markdown(
         textwrap.dedent(
             f"""
             <div class="tf-laptop-preview">
                 <div class="tf-laptop-bezel-top">
                     <span><span class="tf-laptop-cam"></span>TINYFISH WORKSTATION</span>
-                    <span style="color:#0f2942;">TinyFish: {'READY' if cfg.has_tinyfish_key else 'KEY MISSING'}</span>
+                    <span style="color:#0f2942;">TinyFish: {tf_badge_txt}</span>
                 </div>
                 <div class="tf-laptop-screen-mini">
                     <div class="tf-laptop-screen-topbar">

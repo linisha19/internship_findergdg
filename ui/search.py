@@ -69,11 +69,11 @@ def render_search_page(
     with st.expander("Search Preferences & Execution Controls", expanded=False):
         c1, c2, c3 = st.columns(3)
         with c1:
-            max_queries = st.slider("Max Search Queries", min_value=1, max_value=8, value=4)
+            max_queries = st.slider("Max Search Queries", min_value=1, max_value=8, value=3)
         with c2:
-            max_visits = st.slider("Max Pages to Visit via TinyAgent", min_value=1, max_value=15, value=6)
+            max_visits = st.slider("Max Pages to Visit via TinyAgent", min_value=1, max_value=15, value=2)
         with c3:
-            verify_top_n = st.slider("Shortlisted Listings to Re-verify Live", min_value=0, max_value=8, value=3)
+            verify_top_n = st.slider("Shortlisted Listings to Re-verify Live", min_value=0, max_value=8, value=2)
 
         override_location = st.text_input(
             "Location Override (optional)",
@@ -178,6 +178,12 @@ def render_search_page(
                 st.success(
                     f"Discovered {len(run_res.listings)} verified/ranked internship(s) in {run_res.duration_seconds:.1f}s!"
                 )
+                for item in run_res.listings[:6]:
+                    st.markdown(
+                        f"- **{item.role_title}** at **{item.company}** | "
+                        f"Match: `{item.match_score}/100` | {item.location} | "
+                        f"Status: `{item.verification_status}` | [Apply]({item.apply_url})"
+                    )
                 c_res, c_mon = st.columns(2)
                 with c_res:
                     if st.button("View Internship Results", type="primary", use_container_width=True):

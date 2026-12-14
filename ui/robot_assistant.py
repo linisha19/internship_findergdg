@@ -343,9 +343,9 @@ def _run_tinyfish_pipeline_from_robot(
             search_mode=profile.search_mode,
             target_companies=profile.preferred_companies,
             resume_analysis=resume_analysis,
-            max_queries=4,
-            max_agent_visits=6,
-            verify_top_n=3,
+            max_queries=3,
+            max_agent_visits=2,
+            verify_top_n=2,
             on_progress=_on_progress,
         )
         st.session_state["last_discovery_run"] = run_res
@@ -996,7 +996,15 @@ def render_robot_assistant(
                     st.rerun()
 
         if robot_state == "completed":
-            st.success(st.session_state.get("robot_last_message", "Ready."))
+            st.success(st.session_state.get("robot_last_message", "Completed."))
+            last_run_obj = st.session_state.get("last_discovery_run")
+            if last_run_obj and getattr(last_run_obj, "listings", None):
+                for item in last_run_obj.listings[:4]:
+                    st.markdown(
+                        f"- **{item.role_title}** at **{item.company}** | "
+                        f"Match: `{item.match_score}/100` | {item.location} | "
+                        f"Status: `{item.verification_status}` | [Apply]({item.apply_url})"
+                    )
             if st.button("Open Full-Screen Laptop Results Dashboard", type="primary", key="rb_open_laptop_after", use_container_width=True):
                 on_open_laptop("Internship Results")
                 st.rerun()
