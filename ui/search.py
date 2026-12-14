@@ -173,55 +173,57 @@ def render_search_page(
             st.session_state["live_monitor_stats"]["errors"] = run_res.errors
             st.session_state["live_monitor_stats"]["elapsed_seconds"] = run_res.duration_seconds
             st.session_state["live_monitor_stats"]["opportunities_discovered"] = len(run_res.listings)
-
-            if run_res.listings:
-                st.success(
-                    f"Discovered {len(run_res.listings)} verified/ranked internship(s) in {run_res.duration_seconds:.1f}s!"
-                )
-                for item in run_res.listings[:6]:
-                    st.markdown(
-                        f"- **{item.role_title}** at **{item.company}** | "
-                        f"Match: `{item.match_score}/100` | {item.location} | "
-                        f"Status: `{item.verification_status}` | [Apply]({item.apply_url})"
-                    )
-                c_res, c_mon = st.columns(2)
-                with c_res:
-                    if st.button("View Internship Results", type="primary", use_container_width=True):
-                        on_navigate("Internship Results")
-                        st.rerun()
-                with c_mon:
-                    if st.button("Open Live Search Monitor", use_container_width=True):
-                        on_navigate("Live Search Monitor")
-                        st.rerun()
-            else:
-                st.warning(
-                    "Live search completed with 0 matching internship listings. "
-                    "Try broadening roles, increasing Max Pages to Visit, or reviewing errors in Live Search Monitor."
-                )
-            if getattr(run_res, "stage_diagnostics", None) or run_res.errors:
-                with st.expander("Stage-Level Execution Diagnostics", expanded=not bool(run_res.listings)):
-                    if getattr(run_res, "stage_diagnostics", None):
-                        import pandas as pd
-
-                        st.dataframe(
-                            pd.DataFrame(
-                                [
-                                    {
-                                        "Stage": f"{d.stage_index + 1}. {d.stage_name}",
-                                        "Status": d.status,
-                                        "Processed": d.tasks_processed,
-                                        "Succeeded": d.tasks_succeeded,
-                                        "Failed": d.tasks_failed,
-                                        "Duration (s)": d.duration_seconds,
-                                        "Error Summary": d.error_summary or "-",
-                                    }
-                                    for d in run_res.stage_diagnostics
-                                ]
-                            ),
-                            use_container_width=True,
-                            hide_index=True,
-                        )
-                    for err in run_res.errors:
-                        st.write(f"- {err}")
         finally:
             st.session_state["search_in_progress"] = False
+
+    run_res = st.session_state.get("last_discovery_run")
+    if run_res is not None:
+        if run_res.listings:
+            st.success(
+                f"Discovered {len(run_res.listings)} verified/ranked internship(s) in {run_res.duration_seconds:.1f}s!"
+            )
+            for item in run_res.listings[:6]:
+                st.markdown(
+                    f"- **{item.role_title}** at **{item.company}** | "
+                    f"Match: `{item.match_score}/100` | {item.location} | "
+                    f"Status: `{item.verification_status}` | [Apply]({item.apply_url})"
+                )
+            c_res, c_mon = st.columns(2)
+            with c_res:
+                if st.button("View Internship Results", key="search_view_results_btn", type="primary", use_container_width=True):
+                    on_navigate("Internship Results")
+                    st.rerun()
+            with c_mon:
+                if st.button("Open Live Search Monitor", key="search_open_monitor_btn", use_container_width=True):
+                    on_navigate("Live Search Monitor")
+                    st.rerun()
+        else:
+            st.warning(
+                "Live search completed with 0 matching internship listings. "
+                "Try broadening roles, increasing Max Pages to Visit, or reviewing errors in Live Search Monitor."
+            )
+        if getattr(run_res, "stage_diagnostics", None) or run_res.errors:
+            with st.expander("Stage-Level Execution Diagnostics", expanded=not bool(run_res.listings)):
+                if getattr(run_res, "stage_diagnostics", None):
+                    import pandas as pd
+
+                    st.dataframe(
+                        pd.DataFrame(
+                            [
+                                {
+                                    "Stage": f"{d.stage_index + 1}. {d.stage_name}",
+                                    "Status": d.status,
+                                    "Processed": d.tasks_processed,
+                                    "Succeeded": d.tasks_succeeded,
+                                    "Failed": d.tasks_failed,
+                                    "Duration (s)": d.duration_seconds,
+                                    "Error Summary": d.error_summary or "-",
+                                }
+                                for d in run_res.stage_diagnostics
+                            ]
+                        ),
+                        use_container_width=True,
+                        hide_index=True,
+                    )
+                for err in run_res.errors:
+                    st.write(f"- {err}")
