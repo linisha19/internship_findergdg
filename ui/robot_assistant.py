@@ -916,11 +916,12 @@ def render_robot_assistant(
                 st.session_state["robot_state"] = "speaking"
                 st.rerun()
         with b2:
+            if st.session_state.get("search_in_progress"):
+                st.session_state["search_in_progress"] = False
             run_btn = st.button(
                 "Confirm and Start Live Discovery",
                 type="primary",
                 key="rb_confirm_run",
-                disabled=st.session_state.get("search_in_progress", False),
                 use_container_width=True,
             )
         with b3:

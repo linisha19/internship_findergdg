@@ -87,11 +87,14 @@ def render_search_page(
             ),
         )
 
-    is_running = st.session_state.get("search_in_progress", False)
+    # Clear any stale lock left behind by a disconnected or interrupted Streamlit rerun.
+    if st.session_state.get("search_in_progress"):
+        st.session_state["search_in_progress"] = False
+
     clicked = st.button(
         "Find Internships Now",
         type="primary",
-        disabled=is_running or not cfg.has_tinyfish_key,
+        disabled=not cfg.has_tinyfish_key,
         use_container_width=True,
     )
 
