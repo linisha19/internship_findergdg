@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from core.query_generator import SearchQuerySpec
 from core.tinyfish_client import TinyFishClient
@@ -12,6 +12,20 @@ from utils.logger import get_logger
 from utils.security import validate_external_url
 
 logger = get_logger(__name__)
+
+_TRACKING_PARAMS = frozenset(
+    {"utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "ref", "source", "trk", "fbclid", "gclid"}
+)
+
+
+def normalize_candidate_url(url: str) -> str:
+    """Canonicalize candidate URL for deduplication while preserving functional job ID query params."""
+    if not url:
+        return ""
+    parsed = urlparse(url.strip())
+    kept_qs = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=False) if k.lower() not in _TRACKING_PARAMS]
+    path = parsed.path.rstrip("/") or "/"
+    return urlunparse((parsed.scheme.lower(), parsed.netloc.lower(), path, "", urlencode(kept_qs), ""))
 
 OFFICIAL_ATS_DOMAINS = (
     "greenhouse.io",
@@ -77,6 +91,7 @@ class TinySearchBatchResult:
     queries_succeeded: int = 0
     queries_failed: int = 0
     errors: List[str] = field(default_factory=list)
+    fatal_error_code: str = ""
 
 
 def classify_source(url: str, target_company: str = "") -> tuple[str, str, str]:
@@ -117,7 +132,7 @@ def is_candidate_relevant(url: str, title: str, snippet: str, mode_tag: str) -> 
         )
     return any(
         k in combined
-        for k in ("intern", "internship", "trainee", "apprentice", "co-op", "student researcher", "summer analyst", "graduate engineer")
+        for k in ("intern", "internship", "trainee", "apprentice", "co-op", "coop", "student researcher", "summer analyst", "graduate engineer")
     )
 
 
@@ -140,8 +155,9 @@ class TinySearchEngine:
             # If user explicitly gave a direct company career URL, seed it immediately as a high-priority candidate.
             if spec.target_url:
                 ok_url, norm_url, _ = validate_external_url(spec.target_url)
-                if ok_url and norm_url not in seen_urls:
-                    seen_urls.add(norm_url)
+                dedup_key = normalize_candidate_url(norm_url)
+                if ok_url and dedup_key not in seen_urls:
+                    seen_urls.add(dedup_key)
                     dom, src_type, rel = classify_source(norm_url, spec.target_company)
                     batch.candidates.append(
                         CandidateListing(
@@ -172,22 +188,27 @@ class TinySearchEngine:
             )
             if not res.ok:
                 batch.queries_failed += 1
-                batch.errors.append(f"Query '{spec.query}': {res.error_message}")
+                batch.errors.append(f"Search failure ({res.error_code or 'ERROR'}) for '{spec.query}': {res.error_message}")
+                if res.error_code in {"AUTH_ERROR", "PAYMENT_REQUIRED", "FREE_ALLOWANCE_EXHAUSTED", "MISSING_CONFIG"}:
+                    batch.fatal_error_code = res.error_code
+                    break
                 continue
 
             batch.queries_succeeded += 1
-            results = getattr(res.data, "results", []) or []
+            results = (res.data.get("results", []) if isinstance(res.data, dict) else getattr(res.data, "results", [])) or []
             for item in results:
-                raw_url = getattr(item, "url", "") or ""
+                raw_url = (item.get("url") if isinstance(item, dict) else getattr(item, "url", "")) or ""
                 ok, norm_url, _ = validate_external_url(raw_url)
-                if not ok or norm_url in seen_urls:
+                dedup_key = normalize_candidate_url(norm_url)
+                if not ok or dedup_key in seen_urls:
                     continue
-                title = getattr(item, "title", "") or ""
-                snippet = getattr(item, "snippet", "") or ""
+                title = (item.get("title") if isinstance(item, dict) else getattr(item, "title", "")) or ""
+                snippet = (item.get("snippet") if isinstance(item, dict) else getattr(item, "snippet", "")) or ""
                 if not is_candidate_relevant(norm_url, title, snippet, spec.mode_tag):
                     continue
-                seen_urls.add(norm_url)
+                seen_urls.add(dedup_key)
                 dom, src_type, rel = classify_source(norm_url, spec.target_company)
+                pos_val = item.get("position", 0) if isinstance(item, dict) else getattr(item, "position", 0)
                 batch.candidates.append(
                     CandidateListing(
                         url=norm_url,
@@ -199,7 +220,7 @@ class TinySearchEngine:
                         mode_tag=spec.mode_tag,
                         target_company=spec.target_company,
                         query_used=spec.query,
-                        position=int(getattr(item, "position", 0) or 0),
+                        position=int(pos_val or 0),
                     )
                 )
 

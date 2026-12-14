@@ -104,7 +104,7 @@ def render_skill_gap_dashboard(
             y="Count",
             color="Category",
             title="1. Possessed vs Missing Skills",
-            color_discrete_sequence=["#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#3b82f6"],
+            color_discrete_sequence=["#0f2942", "#1e40af", "#334155", "#64748b", "#94a3b8"],
         )
         fig1.update_layout(showlegend=False, height=340)
         st.plotly_chart(fig1, use_container_width=True)
@@ -122,10 +122,10 @@ def render_skill_gap_dashboard(
                 title="2. Most Frequently Requested Industry Skills",
                 labels={"total_requests": "Internships Requesting", "skill": "Skill"},
                 color_discrete_map={
-                    "demonstrated": "#10b981",
-                    "partially_demonstrated": "#f59e0b",
-                    "listed_without_evidence": "#3b82f6",
-                    "not_found": "#ef4444",
+                    "demonstrated": "#0f2942",
+                    "partially_demonstrated": "#1e40af",
+                    "listed_without_evidence": "#64748b",
+                    "not_found": "#cbd5e1",
                 },
             )
             fig2.update_layout(height=340, yaxis=dict(autorange="reversed"))
@@ -137,13 +137,15 @@ def render_skill_gap_dashboard(
         gaps_df = pd.DataFrame(gap_report.get("prioritised_gaps", []))
         if not gaps_df.empty:
             dist_df = gaps_df.groupby(["category", "priority"]).size().reset_index(name="count")
-            fig3 = px.sunburst(
+            fig3 = px.bar(
                 dist_df,
-                path=["priority", "category"],
-                values="count",
-                title="3. Skill Gap Distribution by Priority & Category",
+                x="category",
+                y="count",
                 color="priority",
-                color_discrete_map={"HIGH": "#ef4444", "MEDIUM": "#f59e0b", "LOW": "#3b82f6"},
+                barmode="stack",
+                title="3. Skill Gap Distribution by Priority & Category",
+                labels={"category": "Skill Category", "count": "Missing Skills"},
+                color_discrete_map={"HIGH": "#0f2942", "MEDIUM": "#1e40af", "LOW": "#94a3b8"},
             )
             fig3.update_layout(height=350)
             st.plotly_chart(fig3, use_container_width=True)
@@ -154,16 +156,17 @@ def render_skill_gap_dashboard(
         rd_list = gap_report.get("readiness_summaries", [])[:10]
         if rd_list:
             rd_df = pd.DataFrame(rd_list)
-            rd_df["label"] = rd_df["company"] + " — " + rd_df["role_title"].str.slice(0, 26)
+            rd_df["label"] = rd_df["company"] + ": " + rd_df["role_title"].str.slice(0, 26)
             fig4 = px.bar(
                 rd_df,
                 x="readiness_score",
                 y="label",
                 orientation="h",
                 color="eligibility_status",
-                title="4. Internship Technical Readiness Comparison (0–100)",
+                title="4. Internship Technical Readiness Comparison (0 to 100)",
                 labels={"readiness_score": "Readiness Score", "label": "Internship"},
                 range_x=[0, 100],
+                color_discrete_sequence=["#0f2942", "#1e40af", "#64748b", "#94a3b8"],
             )
             fig4.update_layout(height=350, yaxis=dict(autorange="reversed"))
             st.plotly_chart(fig4, use_container_width=True)
@@ -174,16 +177,15 @@ def render_skill_gap_dashboard(
         if not gaps_df.empty:
             prio_counts = gaps_df["priority"].value_counts().reset_index()
             prio_counts.columns = ["Priority", "Skills"]
-            fig5 = px.pie(
+            fig5 = px.bar(
                 prio_counts,
-                names="Priority",
-                values="Skills",
-                hole=0.45,
-                title="5. Learning Priority Distribution",
+                x="Priority",
+                y="Skills",
                 color="Priority",
-                color_discrete_map={"HIGH": "#ef4444", "MEDIUM": "#f59e0b", "LOW": "#3b82f6"},
+                title="5. Learning Priority Distribution",
+                color_discrete_map={"HIGH": "#0f2942", "MEDIUM": "#1e40af", "LOW": "#94a3b8"},
             )
-            fig5.update_layout(height=340)
+            fig5.update_layout(height=340, showlegend=False)
             st.plotly_chart(fig5, use_container_width=True)
 
     with ch6:
@@ -211,7 +213,7 @@ def render_skill_gap_dashboard(
                     z=z_rows,
                     x=top_skills,
                     y=y_labels,
-                    colorscale=[[0, "#1e293b"], [0.5, "#6366f1"], [1, "#3b82f6"]],
+                    colorscale=[[0, "#e2e8f0"], [0.5, "#1e40af"], [1, "#0f2942"]],
                     showscale=False,
                     hovertemplate="Internship: %{y}<br>Skill: %{x}<br>Level (2=Req,1=Pref,0=None): %{z}<extra></extra>",
                 )
@@ -225,7 +227,7 @@ def render_skill_gap_dashboard(
     chosen_id = st.selectbox(
         "Select an Internship to Inspect Individual Gaps",
         options=list(id_map.keys()),
-        format_func=lambda i: f"{id_map[i].company} — {id_map[i].role_title}",
+        format_func=lambda i: f"{id_map[i].company}: {id_map[i].role_title}",
     )
     single_gap = analyze_single_internship_gap(profile, id_map[chosen_id], resume_analysis)
     rd = single_gap["readiness"]

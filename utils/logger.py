@@ -29,7 +29,7 @@ def redact_secrets(text: str) -> str:
         else:
             sanitized = pattern.sub("[REDACTED_KEY]", sanitized)
 
-    for env_var in ("TINYFISH_API_KEY", "LLM_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"):
+    for env_var in ("TINYFISH_API_KEY", "LLM_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "EMAIL_API_KEY", "SMTP_PASSWORD"):
         val = os.getenv(env_var, "").strip()
         if not val:
             try:

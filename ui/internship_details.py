@@ -39,12 +39,12 @@ def render_internship_details(
         "Select Internship to Inspect",
         options=list(id_map.keys()),
         index=list(id_map.keys()).index(selected_id),
-        format_func=lambda i: f"{id_map[i].company} — {id_map[i].role_title} ({id_map[i].match_score}/100)",
+        format_func=lambda i: f"{id_map[i].company}: {id_map[i].role_title} ({id_map[i].match_score}/100)",
     )
     st.session_state["selected_internship_id"] = chosen_id
     item = id_map[chosen_id]
 
-    render_hero(f"{item.role_title}", f"{item.company} • {item.location} ({item.work_mode})")
+    render_hero(f"{item.role_title}", f"{item.company} | {item.location} ({item.work_mode})")
 
     ver_var = {"Open": "open", "Closed": "closed"}.get(item.verification_status, "unverified")
     elig_var = "eligible" if item.eligibility_status == "Eligible" else "purple"
@@ -66,7 +66,9 @@ def render_internship_details(
     with a3:
         if profile and st.button("Save & Track Application", use_container_width=True):
             db.save_internship_for_profile(profile.id, item.id)
-            st.success("Saved to Application Tracker!")
+            db.upsert_application(profile_id=profile.id, internship_id=item.id, status="Interested")
+            st.success("Saved and added to Application Tracker!")
+            st.rerun()
     with a4:
         cfg = get_config()
         if st.button("Re-verify Live via TinyAgent", disabled=not cfg.has_tinyfish_key, use_container_width=True):
@@ -75,7 +77,7 @@ def render_internship_details(
                 verifier = VerificationEngine(TinyAgentEngine(tf), ttl_minutes=0)
                 updated = verifier.verify_one(item, force=True)
                 db.upsert_internships([updated])
-                st.success(f"Verification complete: {updated.verification_status} — {updated.verification_notes}")
+                st.success(f"Verification complete: {updated.verification_status}. {updated.verification_notes}")
                 st.rerun()
 
     st.divider()
@@ -118,8 +120,7 @@ def render_internship_details(
                 y=labels,
                 orientation="h",
                 labels={"x": "Points", "y": "Factor"},
-                color=vals,
-                color_continuous_scale="Blues",
+                color_discrete_sequence=["#0f2942"],
             )
             fig.update_layout(height=320, showlegend=False, coloraxis_showscale=False, margin=dict(l=10, r=10, t=10, b=10))
             st.plotly_chart(fig, use_container_width=True)

@@ -53,7 +53,8 @@ def generate_discovery_queries(
     grad_year_hint = str(profile.graduation_year) if profile.graduation_year else ""
 
     raw_targets = target_companies_input if target_companies_input is not None else profile.preferred_companies
-    specs: List[SearchQuerySpec] = []
+    target_specs: List[SearchQuerySpec] = []
+    discover_specs: List[SearchQuerySpec] = []
 
     # Mode B or Target leg of Mode C: Target Companies
     if mode in ("target", "hybrid") and raw_targets:
@@ -65,7 +66,7 @@ def generate_discovery_queries(
             q_parts = [company_name or career_url, role_phrase, "internship"]
             if loc:
                 q_parts.append(loc)
-            specs.append(
+            target_specs.append(
                 SearchQuerySpec(
                     query=" ".join(p for p in q_parts if p),
                     purpose=f"Find live internship openings at target company {company_name or career_url}",
@@ -75,9 +76,9 @@ def generate_discovery_queries(
                     location=loc or None,
                 )
             )
-            if career_url and len(specs) < max_queries:
+            if career_url and len(target_specs) < max_queries:
                 host = urlparse(career_url).hostname or ""
-                specs.append(
+                target_specs.append(
                     SearchQuerySpec(
                         query=f"site:{host} intern OR internship {' '.join(domains[:1])}".strip(),
                         purpose=f"Discover internship postings on {host}",
@@ -96,7 +97,7 @@ def generate_discovery_queries(
             skill_kw = " ".join(skills[:2])
             q = f"{role} internship {domain_kw} {skill_kw} {work_mode} {loc}".strip()
             q = " ".join(q.split())
-            specs.append(
+            discover_specs.append(
                 SearchQuerySpec(
                     query=q,
                     purpose=f"Discover open {role} internships matching student skills and domain",
@@ -109,7 +110,7 @@ def generate_discovery_queries(
         ats_domains = "boards.greenhouse.io,job-boards.greenhouse.io,jobs.lever.co,jobs.smartrecruiters.com"
         primary_role = roles[0]
         ats_q = f"{primary_role} intern {domains[0] if domains else ''} {skills[0] if skills else ''} {grad_year_hint}".strip()
-        specs.append(
+        discover_specs.append(
             SearchQuerySpec(
                 query=" ".join(ats_q.split()),
                 purpose="Discover official ATS internship listings on Greenhouse, Lever, and SmartRecruiters",
@@ -121,7 +122,7 @@ def generate_discovery_queries(
 
         # Job-board / regional discovery (Internshala, Wellfound, LinkedIn public)
         board_q = f"{primary_role} internship {loc or 'remote'} apply".strip()
-        specs.append(
+        discover_specs.append(
             SearchQuerySpec(
                 query=" ".join(board_q.split()),
                 purpose="Discover public internship listings across job boards and company portals",
@@ -130,6 +131,12 @@ def generate_discovery_queries(
                 location=loc or None,
             )
         )
+
+    if mode == "hybrid" and target_specs and discover_specs and max_queries >= 2:
+        target_cap = max(1, max_queries // 2)
+        specs = [*target_specs[:target_cap], *discover_specs]
+    else:
+        specs = [*target_specs, *discover_specs]
 
     # Deduplicate by query text while respecting max_queries
     seen = set()

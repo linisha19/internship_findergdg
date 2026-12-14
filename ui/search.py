@@ -142,7 +142,7 @@ def render_search_page(
                 "errors": [],
             }
             status_box.info(
-                f"**{ev.stage_name}** — {ev.detail} | "
+                f"**{ev.stage_name}**: {ev.detail} | "
                 f"Tasks: {ev.tasks_succeeded}/{ev.tasks_submitted} succeeded ({ev.tasks_failed} failed) | "
                 f"Elapsed: {ev.elapsed_seconds}s"
             )
@@ -192,9 +192,30 @@ def render_search_page(
                     "Live search completed with 0 matching internship listings. "
                     "Try broadening roles, increasing Max Pages to Visit, or reviewing errors in Live Search Monitor."
                 )
-                if run_res.errors:
-                    with st.expander("Execution Diagnostics"):
-                        for err in run_res.errors:
-                            st.write(f"- {err}")
+            if getattr(run_res, "stage_diagnostics", None) or run_res.errors:
+                with st.expander("Stage-Level Execution Diagnostics", expanded=not bool(run_res.listings)):
+                    if getattr(run_res, "stage_diagnostics", None):
+                        import pandas as pd
+
+                        st.dataframe(
+                            pd.DataFrame(
+                                [
+                                    {
+                                        "Stage": f"{d.stage_index + 1}. {d.stage_name}",
+                                        "Status": d.status,
+                                        "Processed": d.tasks_processed,
+                                        "Succeeded": d.tasks_succeeded,
+                                        "Failed": d.tasks_failed,
+                                        "Duration (s)": d.duration_seconds,
+                                        "Error Summary": d.error_summary or "-",
+                                    }
+                                    for d in run_res.stage_diagnostics
+                                ]
+                            ),
+                            use_container_width=True,
+                            hide_index=True,
+                        )
+                    for err in run_res.errors:
+                        st.write(f"- {err}")
         finally:
             st.session_state["search_in_progress"] = False

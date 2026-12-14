@@ -6,7 +6,7 @@ from typing import Optional
 
 import streamlit as st
 
-from core.gap_analysis import analyze_overall_skill_gaps
+from core.gap_analysis import analyze_overall_skill_gaps, compute_gap_fingerprint
 from core.learning_roadmap import LearningRoadmapGenerator
 from database.db import DatabaseManager
 from database.models import ResumeAnalysisResult, StudentProfile
@@ -131,8 +131,12 @@ def render_exports_page(
     # 4. Resume Gap & Learning Roadmap Reports
     col_g, col_r = st.columns(2)
     gap_report = None
+    gap_fp = ""
     if profile and internships:
-        gap_report = db.get_gap_analysis(profile.id) or analyze_overall_skill_gaps(profile, internships, resume_analysis)
+        gap_fp = compute_gap_fingerprint(profile, internships[:15], resume_analysis)
+        gap_report = db.get_gap_analysis(profile.id, fingerprint=gap_fp) or analyze_overall_skill_gaps(
+            profile, internships, resume_analysis
+        )
 
     with col_g:
         st.subheader("4. Resume Gap Report")
@@ -157,7 +161,7 @@ def render_exports_page(
 
     with col_r:
         st.subheader("5. Learning Roadmap Report")
-        roadmap = db.get_learning_roadmap(profile.id) if profile else None
+        roadmap = db.get_learning_roadmap(profile.id, fingerprint=gap_fp or None) if profile else None
         if roadmap is None and profile and gap_report:
             roadmap = LearningRoadmapGenerator().generate(profile=profile, gap_report=gap_report)
         if not roadmap:

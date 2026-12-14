@@ -149,6 +149,54 @@ def _make_listing_id(company: str, role_title: str, source_url: str, ats_id: str
     return f"int_{hashlib.sha256(seed.encode('utf-8')).hexdigest()[:14]}"
 
 
+def _ensure_str_list(val: Any) -> List[str]:
+    """Normalize list/string/scalar values into a clean list of non-empty strings."""
+    if val is None:
+        return []
+    if isinstance(val, str):
+        parts = [p.strip() for p in re.split(r"[,;\n]+", val) if p.strip()]
+        return [p for p in parts if p.lower() not in {"not stated", "none", "n/a", "na"}]
+    if isinstance(val, (list, tuple, set)):
+        out: List[str] = []
+        for item in val:
+            s = str(item).strip()
+            if s and s.lower() not in {"not stated", "none", "n/a", "na"}:
+                out.append(s)
+        return out
+    s = str(val).strip()
+    return [s] if s and s.lower() not in {"not stated", "none", "n/a", "na"} else []
+
+
+_GENERIC_INVALID_TITLES = frozenset(
+    {
+        "not stated",
+        "careers",
+        "jobs",
+        "open positions",
+        "search results",
+        "home",
+        "page not found",
+        "404",
+        "access denied",
+        "just a moment",
+        "sign in",
+        "login",
+    }
+)
+
+
+def _is_valid_extracted_record(role_title: str, company: str) -> bool:
+    """Reject malformed, placeholder, or error-page records while keeping valid listings with optional gaps."""
+    title_low = (role_title or "").strip().lower()
+    if not title_low or title_low in _GENERIC_INVALID_TITLES or len(title_low) < 3:
+        return False
+    if any(bad in title_low for bad in ("404 not found", "page not found", "access denied", "cloudflare")):
+        return False
+    if (company or "").strip().lower() in {"", "not stated"} and len(title_low) < 6:
+        return False
+    return True
+
+
 class ExtractionEngine:
     """Transforms raw TinyAgent/TinySearch items into validated canonical InternshipListing models."""
 
@@ -171,24 +219,38 @@ class ExtractionEngine:
                 continue
 
             for raw in outcome.extracted_items:
-                role_title = normalize_role_title(raw.get("role_title") or cand.title)
-                desc = sanitize_untrusted_text(str(raw.get("description_excerpt") or cand.snippet or ""), max_chars=4000)
+                if not isinstance(raw, dict):
+                    continue
+                role_title = normalize_role_title(
+                    raw.get("role_title") or raw.get("title") or raw.get("job_title") or cand.title
+                )
+                raw_desc = (
+                    raw.get("description_excerpt")
+                    or raw.get("description")
+                    or raw.get("job_description")
+                    or cand.snippet
+                    or ""
+                )
+                desc = sanitize_untrusted_text(str(raw_desc), max_chars=4000)
                 emp_type = str(raw.get("employment_type") or "")
 
-                if not classify_is_internship(role_title, desc, emp_type):
-                    continue
-
-                company = normalize_company_name(raw.get("company") or cand.target_company)
+                company = normalize_company_name(raw.get("company") or raw.get("company_name") or cand.target_company)
                 if company == "Not stated":
                     host = (urlparse(cand.url).hostname or "").replace("www.", "")
                     company = host.split(".")[0].title() if host else "Not stated"
 
-                listing_url = str(raw.get("listing_url") or cand.url).strip()
+                if not _is_valid_extracted_record(role_title, company):
+                    continue
+
+                if not classify_is_internship(role_title, desc, emp_type):
+                    continue
+
+                listing_url = str(raw.get("listing_url") or raw.get("url") or cand.url).strip()
                 ok_url, norm_listing_url, _ = validate_external_url(listing_url)
                 if not ok_url:
                     norm_listing_url = cand.url
 
-                apply_url = str(raw.get("apply_url") or norm_listing_url).strip()
+                apply_url = str(raw.get("apply_url") or raw.get("application_url") or norm_listing_url).strip()
                 ok_apply, norm_apply_url, _ = validate_external_url(apply_url)
                 if not ok_apply:
                     norm_apply_url = norm_listing_url
@@ -205,20 +267,24 @@ class ExtractionEngine:
 
                 location = normalize_location(raw.get("location"))
                 work_mode = normalize_work_mode(raw.get("work_mode"), location, desc)
-                duration = normalize_duration(raw.get("duration"))
+                duration = normalize_duration(raw.get("duration") or raw.get("internship_duration"))
                 stipend = normalize_stipend(raw.get("stipend"))
                 posting_date = normalize_posting_date(raw.get("posting_date"))
-                deadline, deadline_type = normalize_deadline(raw.get("deadline"))
+                deadline, deadline_type = normalize_deadline(raw.get("deadline") or raw.get("application_deadline"))
 
-                req_skills = deduplicate_skills(raw.get("skills_required") or [])
-                pref_skills = deduplicate_skills(raw.get("preferred_skills") or [])
+                req_skills = deduplicate_skills(
+                    _ensure_str_list(raw.get("skills_required") or raw.get("required_skills") or raw.get("skills"))
+                )
+                pref_skills = deduplicate_skills(_ensure_str_list(raw.get("preferred_skills")))
                 if not req_skills and desc:
                     req_skills = extract_skills_from_text(f"{role_title} {desc}")
 
-                degrees = [str(d).strip() for d in (raw.get("degree_requirements") or []) if str(d).strip()]
-                grad_years = [str(g).strip() for g in (raw.get("graduation_year_requirements") or []) if str(g).strip()]
+                degrees = _ensure_str_list(raw.get("degree_requirements"))
+                grad_years = _ensure_str_list(
+                    raw.get("graduation_year_requirements") or raw.get("graduation_year")
+                )
                 eligibility = normalize_text(raw.get("eligibility"))
-                responsibilities = [str(r).strip() for r in (raw.get("responsibilities") or []) if str(r).strip()][:8]
+                responsibilities = _ensure_str_list(raw.get("responsibilities"))[:8]
                 domain_tags = _extract_domain_tags(f"{role_title} {desc} {' '.join(req_skills)}")
 
                 # Optional LLM enrichment on thin descriptions (never overrides explicit facts with guesses).
@@ -254,13 +320,16 @@ class ExtractionEngine:
                         eligibility = det_elig
 
                 is_open_flag = raw.get("is_open")
-                status_txt = str(raw.get("status_text") or "").lower()
+                status_txt = str(raw.get("status_text") or raw.get("application_status") or raw.get("status") or "").lower()
                 if is_open_flag is False or any(k in status_txt for k in ("closed", "expired", "no longer accepting", "filled")):
                     verification_status = "Closed"
-                elif is_open_flag is True:
+                    verified_at = now_iso
+                elif is_open_flag is True and cand.source_type != "Official Career Page":
                     verification_status = "Open"
+                    verified_at = now_iso
                 else:
                     verification_status = "Unverified"
+                    verified_at = ""
 
                 confidence = 0.85 if src_type in ("Official Career Page", "Official ATS") else 0.72
                 if not req_skills and len(desc) < 40:
@@ -291,7 +360,7 @@ class ExtractionEngine:
                     preferred_source=all_urls[-1] if official_url and all_urls else norm_listing_url,
                     all_source_urls=all_urls,
                     retrieved_at=now_iso,
-                    last_verified_at=now_iso,
+                    last_verified_at=verified_at,
                     verification_status=verification_status,
                     confidence=confidence,
                     domain_tags=domain_tags,

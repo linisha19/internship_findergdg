@@ -42,14 +42,14 @@ def test_exports_empty_and_special_characters():
     records = [
         {
             "company": 'Acme, "AI" Labs & Co.',
-            "role_title": "ML Intern — Summer '27",
+            "role_title": "ML Intern (Summer 2027)",
             "skills": ["Python", "C++"],
         }
     ]
     csv_out = export_records_to_csv(records)
     assert '"Acme, ""AI"" Labs & Co."' in csv_out
     json_out = export_records_to_json(records)
-    assert "ML Intern — Summer '27" in json_out
+    assert "ML Intern (Summer 2027)" in json_out
     assert "No skill gap analysis data" in export_gap_report_markdown({})
 
 
@@ -114,16 +114,24 @@ def test_streamlit_app_renders_and_navigates(tmp_path, monkeypatch):
     at = AppTest.from_file(str(app_file), default_timeout=20)
     at.run()
     assert not at.exception
-    assert at.session_state["current_page"] == "Home Dashboard"
+    assert at.session_state["workspace_mode"] == "stage"
+    assert at.session_state["current_page"] == "AI Robot Assistant"
+
+    # Expand Laptop Desktop via sidebar
+    at.sidebar.radio[0].set_value("Laptop Desktop").run()
+    assert not at.exception
+    assert at.session_state["workspace_mode"] == "laptop"
 
     for page_name in (
+        "Home Dashboard",
         "Student Profile",
         "Find Internships",
         "Live Search Monitor",
         "Internship Results",
         "Internship Details",
         "Resume Intelligence",
-        "Skill Gap & Roadmap",
+        "Skill Gap Dashboard",
+        "Learning Roadmap",
         "Application Tracker",
         "Export & Reports",
         "Settings & API Status",
@@ -131,3 +139,132 @@ def test_streamlit_app_renders_and_navigates(tmp_path, monkeypatch):
         at.sidebar.radio[0].set_value(page_name).run()
         assert not at.exception, f"Exception on page {page_name}: {at.exception}"
         assert at.session_state["current_page"] == page_name
+
+    # Return to AI Robot Assistant
+    at.sidebar.radio[0].set_value("AI Robot Assistant").run()
+    assert not at.exception
+    assert at.session_state["workspace_mode"] == "stage"
+
+
+def test_no_emojis_or_em_dashes_in_user_facing_code():
+    import pathlib
+    import re
+
+    root = pathlib.Path(__file__).resolve().parent.parent
+    emoji_re = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+    for p in root.rglob("*"):
+        if any(part in {".git", "__pycache__", ".pytest_cache", "data", "logs"} for part in p.parts) or not p.is_file():
+            continue
+        if p.suffix not in {".py", ".md", ".toml"}:
+            continue
+        txt = p.read_text(encoding="utf-8", errors="replace")
+        assert "\u2014" not in txt, f"Em dash found in {p}"
+        assert not emoji_re.findall(txt), f"Emoji found in {p}: {emoji_re.findall(txt)}"
+
+
+def test_styles_enforce_sharp_corners_and_no_gradients():
+    styles_path = Path(__file__).resolve().parent.parent / "ui" / "styles.py"
+    css_text = styles_path.read_text(encoding="utf-8")
+    assert "linear-gradient" not in css_text.lower()
+    assert "radial-gradient" not in css_text.lower()
+    assert "border-radius: 0px" in css_text
+
+
+def test_robot_conversational_intake_and_laptop_open(tmp_path, monkeypatch):
+    db_path = tmp_path / "robot_flow.db"
+    monkeypatch.setenv("DATABASE_PATH", str(db_path))
+    app_file = Path(__file__).resolve().parent.parent / "app.py"
+    at = AppTest.from_file(str(app_file), default_timeout=20)
+    at.run()
+    assert not at.exception
+    assert at.session_state["robot_step"] == 0
+
+    # Step 0 -> Step 1 (profile name, student name, email)
+    at.text_input(key="rb_prof_name").set_value("Student Alpha")
+    at.text_input(key="rb_full_name").set_value("Aarav Sharma")
+    at.text_input(key="rb_email").set_value("aarav@university.edu")
+    at.button(key="rb_next_0").click().run()
+    assert not at.exception
+    assert at.session_state["robot_step"] == 1
+
+    # Step 1 -> Step 2 (degree + university)
+    at.selectbox(key="rb_deg_sel").set_value("B.Tech Computer Science")
+    at.text_input(key="rb_uni").set_value("IIT Delhi")
+    at.button(key="rb_next_1").click().run()
+    assert not at.exception
+    assert at.session_state["robot_step"] == 2
+
+    # Step 2 -> Step 3 (academic status + grad year)
+    at.button(key="rb_next_2").click().run()
+    assert not at.exception
+    assert at.session_state["robot_step"] == 3
+
+    # Step 3 -> Step 4 (technical skills, programming languages, tools)
+    at.multiselect(key="rb_skills_multi").set_value(["Backend Development"])
+    at.multiselect(key="rb_prog_langs").set_value(["Python"])
+    at.multiselect(key="rb_tools").set_value(["FastAPI", "Docker"])
+    at.button(key="rb_next_3").click().run()
+    assert not at.exception
+    assert at.session_state["robot_step"] == 4
+
+    # Test Back navigation preserves step 4 -> 3 -> 4
+    at.button(key="rb_back_4").click().run()
+    assert not at.exception
+    assert at.session_state["robot_step"] == 3
+    at.button(key="rb_next_3").click().run()
+    assert not at.exception
+    assert at.session_state["robot_step"] == 4
+
+    # Step 4 -> Step 5 (domains + academic interests)
+    at.multiselect(key="rb_doms").set_value(["Software Development"])
+    at.text_input(key="rb_acad_interests").set_value("Distributed APIs")
+    at.button(key="rb_next_4").click().run()
+    assert not at.exception
+    assert at.session_state["robot_step"] == 5
+
+    # Step 5 -> Step 6 (roles)
+    at.multiselect(key="rb_roles_multi").set_value(["Software Engineering Intern"])
+    at.button(key="rb_next_5").click().run()
+    assert not at.exception
+    assert at.session_state["robot_step"] == 6
+
+    # Step 6 -> Step 7 (companies + search mode)
+    at.text_input(key="rb_companies").set_value("Cloudflare")
+    at.button(key="rb_next_6").click().run()
+    assert not at.exception
+    assert at.session_state["robot_step"] == 7
+
+    # Step 7 -> Step 8 (locations + work mode)
+    at.text_input(key="rb_locs").set_value("Remote")
+    at.selectbox(key="rb_wm").set_value("Remote")
+    at.button(key="rb_next_7").click().run()
+    assert not at.exception
+    assert at.session_state["robot_step"] == 8
+
+    # Step 8 -> Step 9 (duration, stipend, additional requirements)
+    at.number_input(key="rb_min_dur").set_value(3)
+    at.number_input(key="rb_min_stipend").set_value(2000.0)
+    at.text_area(key="rb_add_reqs").set_value("Summer 2027 availability")
+    at.button(key="rb_next_8").click().run()
+    assert not at.exception
+    assert at.session_state["robot_step"] == 9
+
+    # Save profile from Review stage
+    at.button(key="rb_save_only").click().run()
+    assert not at.exception
+    assert at.session_state["robot_state"] == "completed"
+
+    # Open Full-Screen Laptop Dashboard from button
+    at.button(key="rb_open_laptop_after").click().run()
+    assert not at.exception
+    assert at.session_state["workspace_mode"] == "laptop"
+    assert at.session_state["laptop_active_feature"] == "Internship Results"
+
+    # Switch to Saved Internships and Return to AI Robot Assistant
+    at.button(key="lt_open_saved").click().run()
+    assert not at.exception
+    assert at.session_state["laptop_active_feature"] == "Saved Internships"
+
+    at.button(key="lt_return_robot").click().run()
+    assert not at.exception
+    assert at.session_state["workspace_mode"] == "stage"

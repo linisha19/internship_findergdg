@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import math
+import textwrap
 from typing import Callable, List, Optional
 
 import streamlit as st
@@ -12,7 +13,17 @@ from core.matching_engine import MatchingEngine
 from core.ranking_engine import rank_internships
 from database.db import DatabaseManager
 from database.models import InternshipListing, ResumeAnalysisResult, StudentProfile
+from ui.email_delivery import render_email_delivery_section
 from ui.styles import badge_html, render_hero
+from utils.exporters import export_records_to_csv
+
+
+def _verification_display(status: str) -> tuple[str, str]:
+    if status == "Open":
+        return "Verified Open", "open"
+    if status == "Closed":
+        return "Closed", "closed"
+    return "Unverified (Status Not Confirmed)", "unverified"
 
 
 def render_results_page(
@@ -29,21 +40,26 @@ def render_results_page(
 
     listings = db.list_internships(limit=300)
     if not listings:
-        st.info("No discovered internships yet. Run a live search in **Find Internships** first.")
+        st.info("No discovered internships yet. Run a live search in **Find Internships** or via the AI Robot first.")
         if st.button("Go to Find Internships", type="primary"):
             on_navigate("Find Internships")
             st.rerun()
         return
 
-    # Rescore dynamically if profile changed and user clicks refresh
-    top_bar_l, top_bar_r = st.columns([2.5, 1])
+    top_bar_l, top_bar_m, top_bar_r = st.columns([2.0, 1.0, 1.2])
+    with top_bar_l:
+        st.caption("Opportunities marked Unverified have not been confirmed as active openings.")
+    with top_bar_m:
+        if st.button("Export Results", key="res_go_exports", use_container_width=True):
+            on_navigate("Export & Reports")
+            st.rerun()
     with top_bar_r:
-        if profile and st.button("Recalculate Matches for Active Profile", use_container_width=True):
+        if profile and st.button("Recalculate Matches", key="res_recalc_btn", use_container_width=True):
             weights = st.session_state.get("scoring_weights")
             scorer = MatchingEngine(weights=weights)
             listings = scorer.score_all(profile, listings, resume_analysis=resume_analysis)
             db.upsert_internships(listings)
-            st.success("Match scores updated!")
+            st.success("Match scores updated.")
             st.rerun()
 
     # Filters
@@ -120,7 +136,20 @@ def render_results_page(
         filtered.append(item)
 
     ranked = rank_internships(filtered, profile=profile, sort_by=sort_choice)
-    st.caption(f"Showing **{len(ranked)}** of **{len(listings)}** discovered internship(s).")
+    exp_l, exp_r = st.columns([2.5, 1])
+    with exp_l:
+        st.caption(f"Showing **{len(ranked)}** of **{len(listings)}** discovered internship(s).")
+    with exp_r:
+        if ranked:
+            csv_bytes = export_records_to_csv([x.to_canonical_dict() for x in ranked]).encode("utf-8")
+            st.download_button(
+                "Download Filtered CSV",
+                data=csv_bytes,
+                file_name="filtered_internships.csv",
+                mime="text/csv",
+                use_container_width=True,
+                key="res_quick_csv",
+            )
 
     if not ranked:
         st.warning("No internships match your active filter combination. Try relaxing one or more filters.")
@@ -129,54 +158,80 @@ def render_results_page(
     # Pagination
     page_size = 10
     total_pages = max(1, math.ceil(len(ranked) / page_size))
-    page = st.number_input("Page", min_value=1, max_value=total_pages, value=1, step=1)
+    page = 1
+    if total_pages > 1:
+        page = int(st.number_input("Page", min_value=1, max_value=total_pages, value=1, step=1))
     start_idx = (page - 1) * page_size
     page_items = ranked[start_idx : start_idx + page_size]
 
     saved_ids = {s["internship"].id for s in db.list_saved_internships(profile.id)} if profile else set()
+    tracked_ids = {a["internship"].id for a in db.list_applications(profile.id)} if profile else set()
 
     for item in page_items:
-        ver_var = {"Open": "open", "Closed": "closed"}.get(item.verification_status, "unverified")
+        ver_label, ver_var = _verification_display(item.verification_status)
         elig_var = "eligible" if item.eligibility_status == "Eligible" else ("closed" if item.eligibility_status == "Not eligible" else "purple")
 
+        badges = [
+            badge_html(ver_label, ver_var),
+            badge_html(item.eligibility_status, elig_var),
+            badge_html(f"Source: {item.source_type} ({item.source_reliability})", "neutral"),
+        ]
+        if item.duration and item.duration != "Not stated":
+            badges.append(badge_html(f"Duration: {item.duration}", "neutral"))
+        if item.stipend and item.stipend != "Not stated":
+            badges.append(badge_html(f"Stipend: {item.stipend}", "neutral"))
+        if item.deadline and item.deadline != "Not stated":
+            badges.append(badge_html(f"Deadline: {item.deadline}", "neutral"))
+
+        req_skills_str = ", ".join(item.skills_required[:8])
         matched_str = ", ".join(item.matched_skills[:6]) or "None"
         missing_str = ", ".join(item.missing_skills[:6]) or "None"
+        grad_req_str = ", ".join(item.graduation_year_requirements)
+        desc_snippet = (item.description_excerpt or "").strip()
+        if len(desc_snippet) > 260:
+            desc_snippet = desc_snippet[:257].rstrip() + "..."
+
+        extra_meta_lines = []
+        if desc_snippet:
+            extra_meta_lines.append(f'<div style="font-size:0.86rem; color:#334155; margin-bottom:0.35rem;">{html.escape(desc_snippet)}</div>')
+        if req_skills_str:
+            extra_meta_lines.append(f'<div style="font-size:0.84rem; margin-bottom:0.25rem;"><strong>Skills Required:</strong> {html.escape(req_skills_str)}</div>')
+        if item.eligibility and item.eligibility != "Not stated":
+            extra_meta_lines.append(f'<div style="font-size:0.84rem; margin-bottom:0.25rem;"><strong>Eligibility:</strong> {html.escape(item.eligibility)}</div>')
+        if grad_req_str:
+            extra_meta_lines.append(f'<div style="font-size:0.84rem; margin-bottom:0.25rem;"><strong>Graduation Years:</strong> {html.escape(grad_req_str)}</div>')
 
         st.markdown(
-            f"""
-            <div class="tf-card">
-                <div class="tf-card-header">
-                    <div>
-                        <div class="tf-title">{html.escape(item.role_title)}</div>
-                        <div class="tf-subtitle">{html.escape(item.company)} • {html.escape(item.location)} • {html.escape(item.work_mode)}</div>
+            textwrap.dedent(
+                f"""
+                <div class="tf-card">
+                    <div class="tf-card-header">
+                        <div>
+                            <div class="tf-title">{html.escape(item.role_title)}</div>
+                            <div class="tf-subtitle">{html.escape(item.company)} | {html.escape(item.location)} | {html.escape(item.work_mode)}</div>
+                        </div>
+                        <div class="tf-score-box">Match {item.match_score}/100</div>
                     </div>
-                    <div class="tf-score-pill">Match {item.match_score}/100</div>
+                    <div style="margin-bottom: 0.55rem;">{''.join(badges)}</div>
+                    {''.join(extra_meta_lines)}
+                    <div style="font-size:0.88rem; margin-bottom:0.3rem;">
+                        <strong>Why it matches:</strong> {html.escape(item.match_rationale or 'Scored against profile skills and role preferences.')}
+                    </div>
+                    <div style="font-size:0.84rem; opacity:0.92;">
+                        <strong>Matched skills:</strong> {html.escape(matched_str)} &nbsp;|&nbsp;
+                        <strong>Missing skills:</strong> {html.escape(missing_str)}
+                    </div>
+                    <div style="font-size:0.78rem; opacity:0.75; margin-top:0.35rem;">
+                        Verified at: {html.escape(item.last_verified_at[:19] or item.retrieved_at[:19])} &nbsp;|&nbsp;
+                        Confidence: {int(round(item.confidence * 100))}%
+                    </div>
                 </div>
-                <div style="margin-bottom: 0.55rem;">
-                    {badge_html(item.verification_status, ver_var)}
-                    {badge_html(item.eligibility_status, elig_var)}
-                    {badge_html(f"Source: {item.source_type} ({item.source_reliability})", "neutral")}
-                    {badge_html(f"Duration: {item.duration}", "neutral")}
-                    {badge_html(f"Stipend: {item.stipend}", "neutral")}
-                    {badge_html(f"Deadline: {item.deadline}", "neutral")}
-                </div>
-                <div style="font-size:0.9rem; margin-bottom:0.35rem;">
-                    <strong>Why it matches:</strong> {html.escape(item.match_rationale or 'Scored against profile skills and role preferences.')}
-                </div>
-                <div style="font-size:0.86rem; opacity:0.9;">
-                    <strong>Matched skills:</strong> {html.escape(matched_str)} &nbsp;|&nbsp;
-                    <strong>Missing skills:</strong> {html.escape(missing_str)}
-                </div>
-                <div style="font-size:0.78rem; opacity:0.7; margin-top:0.35rem;">
-                    Verified at: {html.escape(item.last_verified_at[:19] or item.retrieved_at[:19])} &nbsp;|&nbsp;
-                    Confidence: {int(round(item.confidence * 100))}%
-                </div>
-            </div>
-            """,
+                """
+            ).strip(),
             unsafe_allow_html=True,
         )
 
-        b1, b2, b3, b4 = st.columns(4)
+        b1, b2, b3, b4, b5 = st.columns(5)
         with b1:
             apply_target = item.apply_url or item.preferred_source or item.source_url
             if apply_target:
@@ -186,17 +241,33 @@ def render_results_page(
         with b2:
             orig_target = item.preferred_source or item.source_url
             if orig_target:
-                st.link_button("View Original Listing", orig_target, use_container_width=True)
+                st.link_button("Original Source", orig_target, use_container_width=True)
         with b3:
             already_saved = item.id in saved_ids
-            btn_lbl = "Saved ✓" if already_saved else "Save Internship"
+            btn_lbl = "Saved" if already_saved else "Save Opportunity"
             if st.button(btn_lbl, key=f"save_{item.id}", disabled=already_saved or profile is None, use_container_width=True):
                 if profile:
                     db.save_internship_for_profile(profile.id, item.id)
                     st.toast(f"Saved {item.role_title} at {item.company}")
                     st.rerun()
         with b4:
+            already_tracked = item.id in tracked_ids
+            trk_lbl = "In Tracker" if already_tracked else "Add to Tracker"
+            if st.button(trk_lbl, key=f"trk_{item.id}", disabled=already_tracked or profile is None, use_container_width=True):
+                if profile:
+                    db.upsert_application(profile_id=profile.id, internship_id=item.id, status="To Apply")
+                    st.toast(f"Added {item.role_title} to Application Tracker")
+                    st.rerun()
+        with b5:
             if st.button("View Details", key=f"det_{item.id}", use_container_width=True):
                 st.session_state["selected_internship_id"] = item.id
                 on_navigate("Internship Details")
                 st.rerun()
+
+    render_email_delivery_section(
+        db=db,
+        profile=profile,
+        listings=ranked,
+        resume_analysis=resume_analysis,
+        key_prefix="results_email",
+    )

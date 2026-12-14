@@ -6,16 +6,18 @@ An AI-powered internship discovery platform using **TinyFish** (`TinySearch` & `
 
 ## Key Features
 
+- **Interactive AI Robot & Laptop Workstation:** Guided 10-step one-question-at-a-time conversational intake with purposeful state visuals (`idle`, `speaking`, `processing`, `completed`, `feedback`), paired with a modern silver laptop that expands into a full-screen 12-module results desktop.
 - **Live Internship Discovery:** Real-time web discovery and browser automation powered by TinyFish (`TinySearch` + `TinyAgent`), without hardcoded internship datasets or simulated results.
 - **Three Discovery Modes:**
-  - **Mode A — Discover For Me:** Dynamically generates queries from your skills, preferred roles, degree, graduation year, domains, and location.
-  - **Mode B — My Target Companies:** Searches and inspects user-specified companies and direct career portal URLs.
-  - **Mode C — Hybrid (Default):** Prioritises target companies while discovering relevant external opportunities.
+  - **Mode A (Discover For Me):** Dynamically generates queries from your skills, preferred roles, degree, graduation year, domains, and location.
+  - **Mode B (My Target Companies):** Searches and inspects user-specified companies and direct career portal URLs.
+  - **Mode C (Hybrid, Default):** Prioritises target companies while discovering relevant external opportunities.
 - **AI-Powered Resume Intelligence:** Local PDF, DOCX, and plain-text parsing (`pypdf`, `python-docx`) with SHA-256 hash invalidation and skill-evidence classification (`demonstrated`, `partially_demonstrated`, `listed_without_evidence`, `not_found`).
 - **Transparent Matching & Independent Eligibility:** Configurable 0–100 weighted scoring across 8 dimensions (`30/20/15/10/10/5/5/5`) with independent educational/graduation-year eligibility reasoning.
 - **Live Verification & ATS Deduplication:** Merges cross-posted listings across Greenhouse, Lever, Workday, SmartRecruiters, job boards, and official career sites, and revisits shortlisted openings to mark `Open`, `Closed`, or `Unverified` (respecting CAPTCHAs and auth walls).
 - **Resume Skill Gap Dashboard & Learning Roadmap:** 6 interactive Plotly visualisations, internship-specific technical readiness scores, priority-ranked gaps (`HIGH`, `MEDIUM`, `LOW`), and project-first learning roadmaps.
-- **Application Tracker & Exports:** SQLite persistence for profiles, saved internships, and application stages (`Interested` → `Offer Received`), plus CSV, JSON, and Markdown exports.
+- **Application Tracker & Exports:** SQLite persistence for profiles, saved internships, and application stages (`Interested` to `Offer Received`), plus CSV, JSON, and Markdown exports.
+- **Email Results Delivery:** Opt-in, consent-gated server-side email delivery (SMTP, Resend, or SendGrid) sending responsive HTML and plain-text summaries of actual TinyFish findings, clickable links, skill gaps, and learning roadmaps.
 
 ---
 
@@ -65,7 +67,10 @@ An AI-powered internship discovery platform using **TinyFish** (`TinySearch` & `
 ## Project Structure
 
 ```text
-internship-finder-ai/
+internship_findergdg/
+├── .github/
+│   └── workflows/
+│       └── ci.yml                  # GitHub Actions pytest CI workflow
 ├── app.py                          # Main Streamlit entry point
 ├── config.py                       # Environment & st.secrets configuration
 ├── requirements.txt                # Production Python dependencies
@@ -74,11 +79,15 @@ internship-finder-ai/
 ├── .gitignore                      # Excludes secrets, DBs, logs, caches
 ├── .streamlit/
 │   └── config.toml                 # Streamlit theme and server config
+├── assets/
+│   └── robot_laptop.png            # Optional 3D robot & laptop visual asset
 ├── core/
 │   ├── tinyfish_client.py          # TinyFish SDK client & error handling
 │   ├── llm_client.py               # Configurable Gemini / OpenAI-compatible client
+│   ├── email_service.py            # Consent-gated SMTP / Resend / SendGrid delivery
 │   ├── query_generator.py          # Mode A / B / C query builder
 │   ├── tinysearch_engine.py        # TinySearch candidate discovery & filtering
+│   ├── tinyfetch_engine.py         # Static/ATS HTTP fetch before TinyAgent
 │   ├── tinyagent_engine.py         # TinyAgent career-page & job extraction
 │   ├── discovery_engine.py         # 9-stage pipeline orchestrator
 │   ├── extraction_engine.py        # Schema extraction & internship classification
@@ -96,7 +105,10 @@ internship-finder-ai/
 │   ├── internship_readiness.py     # Internship-specific readiness scoring
 │   └── learning_roadmap.py         # Project-based learning roadmap generator
 ├── ui/
-│   ├── styles.py                   # SaaS theme CSS & components
+│   ├── styles.py                   # Navy/slate/cyan CSS theme & components
+│   ├── icons.py                    # Interactive robot & workstation SVG icons
+│   ├── robot_assistant.py          # Guided 10-step conversational robot intake
+│   ├── laptop_workspace.py         # Interactive silver laptop & 12-module desktop
 │   ├── dashboard.py                # Home Dashboard
 │   ├── profile.py                  # Student Profile management & comparison
 │   ├── search.py                   # Find Internships (Modes A / B / C)
@@ -108,6 +120,7 @@ internship-finder-ai/
 │   ├── learning_roadmap.py         # Learning Roadmap & resume projects
 │   ├── saved_internships.py        # Saved internships list
 │   ├── application_tracker.py      # Application pipeline tracker
+│   ├── email_delivery.py           # Opt-in email delivery workflow
 │   ├── exports.py                  # CSV, JSON & Markdown report exports
 │   └── settings.py                 # API connection tests, weights & logs
 ├── database/
@@ -130,8 +143,8 @@ internship-finder-ai/
 1. **Install Python 3.11+** and verify `git` is installed.
 2. **Clone the repository:**
    ```bash
-   git clone https://github.com/<your-username>/internship-finder-ai.git
-   cd internship-finder-ai
+   git clone https://github.com/linisha19/internship_findergdg.git
+   cd internship_findergdg
    ```
 3. **Create and activate a virtual environment:**
    ```bash
@@ -169,27 +182,51 @@ internship-finder-ai/
 ## API Configuration
 
 - **TinyFish API Key (`TINYFISH_API_KEY`):** Obtain an API key from [agent.tinyfish.ai/api-keys](https://agent.tinyfish.ai/api-keys). Default `TINYFISH_BASE_URL` is `https://agent.tinyfish.ai`.
-- **LLM API (`LLM_API_KEY`, `LLM_MODEL`, `LLM_PROVIDER`):**
-  - **Google Gemini (Default):** Set `LLM_PROVIDER=gemini`, `LLM_MODEL=gemini-3.8-flash`, and your Gemini API key in `LLM_API_KEY`.
-  - **OpenAI-compatible providers:** Set `LLM_PROVIDER=openai`, `LLM_BASE_URL` (e.g. OpenAI, OpenRouter, Groq, or local endpoint), `LLM_MODEL`, and `LLM_API_KEY`.
-  - If `LLM_API_KEY` is omitted, the app runs in **deterministic fallback mode** for resume extraction, matching explanations, and learning roadmaps, and indicates this clearly in the UI.
+- **LLM API (`LLM_API_KEY` or `GEMINI_API_KEY`, `LLM_MODEL`, `LLM_PROVIDER`):**
+  - **Google Gemini (Default):** Set `LLM_PROVIDER=gemini`, `LLM_MODEL=gemini-3.8-flash`, and your Gemini API key in `LLM_API_KEY` (or `GEMINI_API_KEY` / `GOOGLE_API_KEY`).
+  - **OpenAI-compatible providers:** Set `LLM_PROVIDER=openai`, `LLM_BASE_URL` (e.g. OpenAI, OpenRouter, Groq, or local endpoint), `LLM_MODEL`, and `LLM_API_KEY` (or `OPENAI_API_KEY`).
+  - If `LLM_API_KEY` is omitted or invalid, the app runs in **deterministic fallback mode** for resume extraction, matching explanations, and learning roadmaps, and indicates this clearly in the UI.
 
 ---
 
-## Deployment (Streamlit Community Cloud)
+- **Email Service (`EMAIL_PROVIDER`, `EMAIL_FROM`, `SMTP_*` or `EMAIL_API_KEY`):**
+  - **SMTP (Default):** Set `EMAIL_PROVIDER=smtp`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, and `EMAIL_FROM` (server-side only).
+  - **Resend / SendGrid:** Set `EMAIL_PROVIDER=resend` (or `sendgrid`), `EMAIL_API_KEY`, and `EMAIL_FROM`.
 
-1. Push this repository to GitHub (ensuring `.env`, `data/`, `logs/`, and `.streamlit/secrets.toml` are excluded by `.gitignore`).
-2. Visit [share.streamlit.io](https://share.streamlit.io/) and click **Create app** / **New app**.
-3. Select your GitHub repository (`internship-finder-ai`), branch (`main`), and main file path (`app.py`).
-4. Open **Advanced settings → Secrets** and configure TOML secrets:
+---
+
+## Recent Repairs & Hardening
+
+- **TinyFish `output_schema` Validation:** Removed unsupported JSON Schema `"description"` annotation metadata from `INTERNSHIP_PAGE_SCHEMA` (`page_status`) while preserving all 21 extraction properties (including `description_excerpt`). Added `validate_tinyfish_output_schema` pre-flight validation in `TinyFishClient` so invalid schemas fail locally without consuming TinyFish credits.
+- **Discovery & Extraction Resilience:** Improved `TinyAgentEngine` payload coercion (dict, JSON string, or list), added field-alias normalization and malformed-record filtering in `ExtractionEngine`, balanced `hybrid` mode query allocation in `generate_discovery_queries`, and separated `Saved` vs `Tracked` application counters consistently across SQLite and all dashboard views.
+- **Stage-Level Execution Diagnostics:** Added structured `StageDiagnostic` tracking across all 9 discovery stages (status, tasks processed, succeeded, failed, duration, and secret-redacted error summaries) in `Live Search Monitor` and `Find Internships`, plus bounded retry for recoverable streaming failures without retrying permanent schema/auth/allowance errors.
+- **Robot SVG & Workstation UI:** Compacted inline SVG generation in `ui/icons.py` and single-line HTML rendering in `ui/robot_assistant.py` so Streamlit's Markdown parser renders all 5 robot states (`idle`, `speaking`, `processing`, `completed`, `feedback`) cleanly without code-block escaping, and removed missing-asset placeholder text.
+- **Gemini & Email Diagnostics:** Added `GEMINI_API_KEY`/`GOOGLE_API_KEY` fallback resolution, placeholder-key filtering, request timeout configuration via `types.HttpOptions`, `response_json_schema` alignment for `google-genai`, fast-fail handling on non-retryable auth errors, and exact missing-field diagnostics for email configuration.
+
+---
+
+## Deployment (GitHub Actions & Streamlit Community Cloud)
+
+Because Streamlit requires a live Python backend process (Tornado/Uvicorn) rather than static HTML/JS alone, static-only **GitHub Pages** cannot host the Streamlit Python runtime. Instead, GitHub serves as the source of truth with **GitHub Actions CI** (`.github/workflows/ci.yml` running `pytest -v` on every push), while **Streamlit Community Cloud** hosts the live interactive application:
+
+1. Push this repository to GitHub (`https://github.com/linisha19/internship_findergdg`, excluding `.env`, `data/`, `logs/`, and `.streamlit/secrets.toml` via `.gitignore`).
+2. Visit [share.streamlit.io](https://share.streamlit.io/) and click **Create app**.
+3. Select the `internship_findergdg` repository, branch `main`, and main file path `app.py`.
+4. Open **Advanced settings -> Secrets** and configure TOML secrets:
    ```toml
    TINYFISH_API_KEY = "your_tinyfish_api_key"
    TINYFISH_BASE_URL = "https://agent.tinyfish.ai"
    LLM_PROVIDER = "gemini"
    LLM_API_KEY = "your_llm_api_key"
    LLM_MODEL = "gemini-3.8-flash"
+   EMAIL_PROVIDER = "smtp"
+   EMAIL_FROM = "noreply@yourdomain.com"
+   SMTP_HOST = "smtp.gmail.com"
+   SMTP_PORT = 587
+   SMTP_USER = "your_smtp_user"
+   SMTP_PASSWORD = "your_smtp_app_password"
    ```
-5. Click **Deploy** and verify live status on the **Settings & API Status** page.
+5. Click **Deploy** and verify live status on the **Settings & API Status** page inside the Laptop Desktop.
 
 ---
 

@@ -18,6 +18,9 @@ from utils.validators import clean_string_list
 def render_profile_page(*, db: DatabaseManager, active_profile: Optional[StudentProfile]) -> Optional[StudentProfile]:
     render_hero("Student Profile", "Manage academic background, skills, projects, and discovery preferences.")
 
+    if flash := st.session_state.pop("profile_flash_msg", None):
+        st.success(flash)
+
     profiles = db.list_profiles()
     col_sel, col_new, col_del = st.columns([2.2, 1, 1])
 
@@ -216,7 +219,7 @@ def render_profile_page(*, db: DatabaseManager, active_profile: Optional[Student
                 saved = db.save_profile(candidate)
                 st.session_state["active_profile_id"] = saved.id
                 st.session_state["creating_new_profile"] = False
-                st.success(f"Saved profile '{saved.profile_name}'!")
+                st.session_state["profile_flash_msg"] = f"Saved profile '{saved.profile_name}'."
                 st.rerun()
 
     # Profile comparison tool

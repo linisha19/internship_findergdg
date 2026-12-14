@@ -7,9 +7,11 @@ import streamlit as st
 
 from config import DEFAULT_SCORING_WEIGHTS, get_config, is_cloud_runtime
 from core.llm_client import LLMClient
-from core.tinyfish_client import TinyFishClient
+from core.matching_engine import MatchingEngine
+from core.tinyfish_client import test_tinyfish_connection
 from database.db import DatabaseManager
 from ui.styles import render_hero, render_kpi_card
+from utils.logger import redact_secrets
 
 
 def render_settings_page(*, db: DatabaseManager) -> None:
@@ -31,27 +33,38 @@ def render_settings_page(*, db: DatabaseManager) -> None:
             st.write(f"- **Concurrency:** `{cfg.max_concurrent_agents}` worker(s) | **Timeout:** `{cfg.tinyfish_timeout_seconds:.0f}s`")
 
             if st.button("Test TinyFish Connection", type="primary", use_container_width=True):
-                with st.spinner("Testing TinyFish authentication and wallet/runs endpoint..."):
-                    tf = TinyFishClient(config=cfg, db=db)
-                    res = tf.test_connection()
+                with st.spinner("Running authenticated TinyFish Search connectivity test..."):
+                    res = test_tinyfish_connection(config=cfg, db=db)
                     st.session_state["tinyfish_test_result"] = res
 
             tf_res = st.session_state.get("tinyfish_test_result")
-            if tf_res is not None:
-                if tf_res.ok:
-                    st.success(f"Connected & authenticated in {tf_res.duration_ms} ms ({tf_res.data.get('endpoint', '')}).")
-                    wallet = (tf_res.data or {}).get("wallet")
+            if isinstance(tf_res, dict):
+                st.write(f"- **API Key Configured:** {tf_res.get('api_key_configured', 'No')}")
+                st.write(f"- **Authentication:** {tf_res.get('authentication', 'Unknown')}")
+                st.write(f"- **API Connectivity:** {tf_res.get('api_connectivity', 'Failed')}")
+                st.write(f"- **Last Successful Test:** {tf_res.get('last_successful_test', 'Never')}")
+                if tf_res.get("ok"):
+                    st.success(
+                        f"Search API connected & authenticated in {tf_res.get('duration_ms', 0)} ms "
+                        f"({tf_res.get('endpoint', '')}). Note: Agent extraction is verified separately."
+                    )
+                    wallet = tf_res.get("wallet")
                     if isinstance(wallet, dict) and wallet.get("available_balance") is not None:
                         st.caption(f"Account Balance: {wallet.get('available_balance')} {wallet.get('currency', 'USD')}")
                 else:
-                    st.error(f"Connection test failed: {tf_res.error_message}")
+                    if tf_res.get("error_category"):
+                        st.write(f"- **Error Category:** `{tf_res.get('error_category')}`")
+                    st.error(f"Connection test failed: {tf_res.get('safe_error_message', 'Unknown error')}")
 
     with c2:
         with st.container(border=True):
             st.markdown("### Configurable LLM Provider")
             st.write(f"- **API Key:** {'Configured in environment' if cfg.has_llm_key else 'Not configured (deterministic fallback active)'}")
             st.write(f"- **Provider:** `{cfg.llm_provider}` | **Model:** `{cfg.llm_model}`")
-            st.write(f"- **Custom Base URL:** `{cfg.llm_base_url or 'Default provider endpoint'}`")
+            safe_base = redact_secrets(cfg.llm_base_url) if cfg.llm_base_url else "Default provider endpoint"
+            st.write(f"- **Custom Base URL:** `{safe_base}`")
+            if not cfg.has_llm_key:
+                st.warning(cfg.llm_config_guidance())
 
             if st.button("Test LLM Connection", use_container_width=True):
                 with st.spinner("Testing structured JSON response from configured LLM..."):
@@ -90,9 +103,18 @@ def render_settings_page(*, db: DatabaseManager) -> None:
             st.rerun()
 
     st.info(
+        f"**Email Delivery Service:** "
+        + (
+            f"Configured ({cfg.email_provider}, sender: {cfg.email_from or cfg.smtp_user or 'configured'}). "
+            if cfg.has_email_config
+            else cfg.email_config_guidance()
+        )
+    )
+
+    st.info(
         f"**Database Persistence (`SQLite` at `{cfg.database_path.name}`):** "
         + (
-            "Running in a cloud container. Local SQLite storage on Streamlit Community Cloud is ephemeral across container restarts or redeployments — export your results/tracker regularly or connect an external PostgreSQL/Supabase backend for permanent multi-user persistence."
+            "Running in a cloud container. Local SQLite storage on Streamlit Community Cloud is ephemeral across container restarts or redeployments. Export your results and tracker regularly, or connect an external PostgreSQL or Supabase backend for permanent multi-user persistence."
             if is_cloud_runtime()
             else "Local SQLite persistence is active. For multi-user cloud deployments where permanent retention across container restarts is required, migrate storage to PostgreSQL or Supabase."
         )
@@ -119,6 +141,12 @@ def render_settings_page(*, db: DatabaseManager) -> None:
         with b_save:
             if st.form_submit_button("Apply Scoring Weights", type="primary", use_container_width=True):
                 st.session_state["scoring_weights"] = new_weights
+                prof = db.get_active_profile()
+                existing_listings = db.list_internships(limit=300)
+                if prof and existing_listings:
+                    res_an = db.get_latest_resume_analysis(prof.id)
+                    rescored = MatchingEngine(weights=new_weights).score_all(prof, existing_listings, resume_analysis=res_an)
+                    db.upsert_internships(rescored)
                 st.success(f"Weights updated (sum = {sum(new_weights.values())}; automatically normalized to 100).")
         with b_def:
             if st.form_submit_button("Restore Default Weights (30/20/15/10/10/5/5/5)", use_container_width=True):

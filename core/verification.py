@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from core.tinyagent_engine import TinyAgentEngine
+from core.tinyfetch_engine import TinyFetchEngine
 from database.models import InternshipListing
 from utils.date_utils import days_until_deadline, is_timestamp_fresh, utc_now_iso
 
@@ -60,10 +61,18 @@ def evaluate_verification_evidence(evidence: Dict[str, Any], *, deadline: str = 
 
 
 class VerificationEngine:
-    """Revisits shortlisted internship URLs with TinyAgent to verify live status."""
+    """Revisits shortlisted internship URLs (Fetch first, TinyAgent selectively) to verify live status."""
 
-    def __init__(self, agent_engine: TinyAgentEngine, *, ttl_minutes: int = 60, max_workers: int = 3) -> None:
+    def __init__(
+        self,
+        agent_engine: TinyAgentEngine,
+        *,
+        fetch_engine: Optional[TinyFetchEngine] = None,
+        ttl_minutes: int = 60,
+        max_workers: int = 3,
+    ) -> None:
         self.agent_engine = agent_engine
+        self.fetch_engine = fetch_engine
         self.ttl_minutes = ttl_minutes
         self.max_workers = max(1, min(5, max_workers))
 
@@ -78,7 +87,9 @@ class VerificationEngine:
             listing.last_verified_at = utc_now_iso()
             return listing
 
-        evidence = self.agent_engine.verify_listing_page(target_url)
+        evidence = self.fetch_engine.verify_listing_via_fetch(target_url) if self.fetch_engine else None
+        if evidence is None:
+            evidence = self.agent_engine.verify_listing_page(target_url)
         status, notes = evaluate_verification_evidence(evidence, deadline=listing.deadline)
         listing.verification_status = status
         listing.verification_notes = notes

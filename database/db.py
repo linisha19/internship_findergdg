@@ -535,15 +535,6 @@ class DatabaseManager:
                     "SELECT * FROM saved_internships WHERE profile_id = ? AND internship_id = ?",
                     (profile_id, internship_id),
                 ).fetchone()
-                # Also ensure an application tracking row exists cleanly at "Interested".
-                conn.execute(
-                    """
-                    INSERT OR IGNORE INTO applications (
-                        id, profile_id, internship_id, status, applied_date, follow_up_date, notes, updated_at
-                    ) VALUES (?, ?, ?, 'Interested', '', '', ?, ?)
-                    """,
-                    (f"app_{uuid.uuid4().hex[:12]}", profile_id, internship_id, notes, now),
-                )
         return SavedInternshipRecord(
             id=row["id"],
             profile_id=row["profile_id"],

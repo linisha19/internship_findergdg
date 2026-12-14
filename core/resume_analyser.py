@@ -94,9 +94,9 @@ class ResumeAnalyser:
                     ]
                 )
                 det["certifications"] = data.certifications or det["certifications"]
-                det["projects"] = data.projects or det["projects"]
-                det["work_experience"] = data.work_experience or det["work_experience"]
-                det["internship_experience"] = data.internship_experience or det["internship_experience"]
+                det["projects"] = [p.model_dump() if hasattr(p, "model_dump") else p for p in data.projects] or det["projects"]
+                det["work_experience"] = [w.model_dump() if hasattr(w, "model_dump") else w for w in data.work_experience] or det["work_experience"]
+                det["internship_experience"] = [i.model_dump() if hasattr(i, "model_dump") else i for i in data.internship_experience] or det["internship_experience"]
                 det["achievements"] = data.achievements or det["achievements"]
 
         projects_txt = "\n".join(

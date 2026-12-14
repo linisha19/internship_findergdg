@@ -51,7 +51,7 @@ def render_learning_roadmap(
 
     items = roadmap.get("items", [])
     if not items:
-        st.success("Great alignment — no critical missing skills require roadmap items right now!")
+        st.success("Great alignment: no critical missing skills require roadmap items right now.")
         return
 
     prio_filter = st.multiselect(
@@ -64,9 +64,9 @@ def render_learning_roadmap(
         prio = item.get("priority", "MEDIUM").upper()
         if prio not in prio_filter:
             continue
-        badge = {"HIGH": "🔴 HIGH", "MEDIUM": "🟠 MEDIUM", "LOW": "🔵 LOW"}.get(prio, prio)
+        badge = f"[{prio}]"
         with st.expander(
-            f"{idx}. {item['skill']} — {badge} PRIORITY | {item.get('estimated_duration', 'Estimate: 2-3 weeks')}",
+            f"{idx}. {item['skill']} {badge} | {item.get('estimated_duration', 'Estimate: 2-3 weeks')}",
             expanded=(prio == "HIGH" and idx <= 3),
         ):
             st.write(f"**Current Evidence:** {item.get('current_evidence', 'Not found')}")

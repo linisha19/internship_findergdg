@@ -26,6 +26,9 @@ def render_application_tracker(
         "Manage saved opportunities, application stages, dates, follow-ups, and notes.",
     )
 
+    if flash := st.session_state.pop("tracker_flash_msg", None):
+        st.success(flash)
+
     if not profile:
         st.warning("Please create a Student Profile first.")
         return
@@ -59,7 +62,7 @@ def render_application_tracker(
                     continue
                 item = app_row["internship"]
                 with st.expander(
-                    f"{item.company} — {item.role_title} | [{app_row['status']}] | Match {item.match_score}/100",
+                    f"{item.company}: {item.role_title} | [{app_row['status']}] | Match {item.match_score}/100",
                     expanded=False,
                 ):
                     with st.form(f"app_form_{item.id}"):
@@ -104,12 +107,12 @@ def render_application_tracker(
                                 follow_up_date=followup_dt.strip(),
                                 notes=notes.strip(),
                             )
-                            st.success("Application updated!")
+                            st.session_state["tracker_flash_msg"] = f"Updated application for {item.role_title} ({new_status})."
                             st.rerun()
                         if rm_btn:
                             db.delete_application(profile.id, item.id)
                             db.remove_saved_internship(profile.id, item.id)
-                            st.warning("Removed from tracker.")
+                            st.session_state["tracker_flash_msg"] = f"Removed {item.role_title} from tracker."
                             st.rerun()
 
             # Summary table view

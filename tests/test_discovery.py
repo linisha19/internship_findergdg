@@ -113,6 +113,10 @@ def test_discovery_engine_handles_partial_api_failures(tmp_path):
         )
 
     tf_client.run_agent.side_effect = _fake_run_agent
+    tf_client.fetch_contents.return_value = TinyFishCallResult(
+        ok=True,
+        data=SimpleNamespace(results=[], errors=[]),
+    )
 
     engine = DiscoveryEngine(tinyfish_client=tf_client, db=db)
     run_res = engine.run_discovery(profile, search_mode="discover", max_queries=2, max_agent_visits=3, verify_top_n=1)
@@ -123,3 +127,62 @@ def test_discovery_engine_handles_partial_api_failures(tmp_path):
     assert run_res.listings[0].verification_status == "Open"
     assert run_res.tasks_failed >= 1
     assert len(db.list_internships()) == 1
+
+
+def test_discovery_uses_fetch_before_agent_and_skips_unnecessary_agent_calls(tmp_path):
+    db = DatabaseManager(tmp_path / "fetch_first.db")
+    profile = _sample_profile("discover")
+    db.save_profile(profile)
+
+    tf_client = MagicMock(spec=TinyFishClient)
+    tf_client.is_configured = True
+    tf_client._sdk_client = None
+    tf_client.search.return_value = TinyFishCallResult(
+        ok=True,
+        data=SimpleNamespace(
+            total_results=1,
+            results=[
+                SimpleNamespace(
+                    position=1,
+                    site_name="job-boards.greenhouse.io",
+                    title="Backend Engineering Intern",
+                    url="https://job-boards.greenhouse.io/stripe/jobs/987654",
+                    snippet="Python FastAPI intern",
+                )
+            ],
+        ),
+    )
+    tf_client.fetch_contents.return_value = TinyFishCallResult(
+        ok=True,
+        data=SimpleNamespace(
+            results=[
+                SimpleNamespace(
+                    url="https://job-boards.greenhouse.io/stripe/jobs/987654",
+                    final_url="https://job-boards.greenhouse.io/stripe/jobs/987654",
+                    title="Backend Engineering Intern",
+                    text=(
+                        "# Backend Engineering Intern\n"
+                        "Location: Remote\n"
+                        "Duration: 12 weeks\n"
+                        "### About the Role\n"
+                        "Build distributed APIs in Python, FastAPI, and Docker for Stripe's core payments platform. "
+                        "Pursuing Bachelor's degree in Computer Science graduating in 2027. Apply now."
+                    ),
+                    links=["https://job-boards.greenhouse.io/stripe/jobs/987654#app"],
+                    latency_ms=40.0,
+                )
+            ],
+            errors=[],
+        ),
+    )
+
+    engine = DiscoveryEngine(tinyfish_client=tf_client, db=db)
+    run_res = engine.run_discovery(profile, search_mode="discover", max_queries=1, max_agent_visits=3, verify_top_n=1)
+
+    assert run_res.ok is True
+    assert len(run_res.listings) == 1
+    assert run_res.listings[0].company == "Stripe"
+    assert run_res.listings[0].verification_status == "Open"
+    assert run_res.listings[0].match_score > 0
+    # Neither extraction nor verification needed paid TinyAgent because TinyFetch succeeded cleanly!
+    assert tf_client.run_agent.call_count == 0

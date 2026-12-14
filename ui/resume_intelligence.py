@@ -30,6 +30,9 @@ def render_resume_intelligence(
         "Local PDF/DOCX/text parsing, skill-evidence classification, manual review, and profile sync.",
     )
 
+    if flash := st.session_state.pop("resume_flash_msg", None):
+        st.success(flash)
+
     if not profile:
         st.warning("Create and save a Student Profile first so your resume analysis can be linked to it.")
         return resume_analysis
@@ -68,9 +71,9 @@ def render_resume_intelligence(
             db.save_resume_analysis(new_analysis)
             resume_analysis = new_analysis
             if new_analysis.analysis_mode == "llm":
-                st.success("Resume analysed with AI + local evidence verification! Please review and confirm below.")
+                st.session_state["resume_flash_msg"] = "Resume analysed with AI and local evidence verification. Review and confirm below."
             else:
-                st.info(
+                st.session_state["resume_flash_msg"] = (
                     "Resume analysed using deterministic local extraction (LLM_API_KEY not configured or unavailable). "
                     "Please review, edit if needed, and confirm below."
                 )
@@ -113,11 +116,11 @@ def render_resume_intelligence(
             st.markdown("**Demonstrated Skills:**")
             for cs in demonstrated:
                 ev = "; ".join(cs.supporting_evidence) or "Project/experience context"
-                st.markdown(f"- **{cs.skill}** ({cs.category}) — _{ev}_")
+                st.markdown(f"- **{cs.skill}** ({cs.category}): _{ev}_")
         if partial:
             st.markdown("**Partially Demonstrated Skills:**")
             for cs in partial:
-                st.markdown(f"- **{cs.skill}** ({cs.category}) — _{'; '.join(cs.supporting_evidence)}_")
+                st.markdown(f"- **{cs.skill}** ({cs.category}): _{'; '.join(cs.supporting_evidence)}_")
         if listed_only:
             st.markdown("**Listed Without Supporting Evidence (consider adding projects for these):**")
             st.write(", ".join(c.skill for c in listed_only))
@@ -206,7 +209,7 @@ def render_resume_intelligence(
                 )
                 db.save_profile(updated_prof)
 
-            st.success("Resume profile confirmed and ready for intelligent matching and gap analysis!")
+            st.session_state["resume_flash_msg"] = "Resume profile confirmed and ready for intelligent matching and gap analysis."
             st.rerun()
 
     return resume_analysis

@@ -30,7 +30,7 @@ def render_saved_internships(
         with st.container(border=True):
             c1, c2, c3, c4 = st.columns([2.5, 1, 1, 1])
             with c1:
-                st.markdown(f"**{item.role_title}** — {item.company}")
+                st.markdown(f"**{item.role_title}**, {item.company}")
                 st.caption(
                     f"{item.location} ({item.work_mode}) | Match: {item.match_score}/100 | "
                     f"Status: {item.verification_status} | Saved: `{row['saved_at'][:10]}`"

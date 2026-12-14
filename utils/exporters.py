@@ -77,7 +77,7 @@ def export_gap_report_markdown(gap_report: Dict[str, Any], profile_name: str = "
     ]
     for item in gap_report.get("prioritised_gaps", []):
         lines.append(
-            f"- **{item.get('skill')}** [{item.get('priority', 'MEDIUM')}] — "
+            f"- **{item.get('skill')}** [{item.get('priority', 'MEDIUM')}]: "
             f"Requested in {item.get('frequency', 0)} internship(s) "
             f"(Required: {item.get('mandatory_count', 0)}, Preferred: {item.get('preferred_count', 0)}), "
             f"Current evidence: {item.get('current_evidence', 'Not found')}"
@@ -88,7 +88,7 @@ def export_gap_report_markdown(gap_report: Dict[str, Any], profile_name: str = "
         lines.extend(["", "## Internship Readiness Breakdown"])
         for r in readiness:
             lines.append(
-                f"- **{r.get('company', '')} — {r.get('role_title', '')}**: "
+                f"- **{r.get('company', '')}: {r.get('role_title', '')}**: "
                 f"{r.get('readiness_score', 0)}/100 | Eligibility: {r.get('eligibility_status', 'Unclear')} | "
                 f"Missing mandatory: {', '.join(r.get('missing_mandatory_skills', [])) or 'None'}"
             )

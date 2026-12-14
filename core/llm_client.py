@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional, Type, TypeVar
 
 from pydantic import BaseModel, Field, ValidationError
 
-from config import AppConfig, get_config
+from config import AppConfig, _clean_secret_value, get_config
 from database.db import DatabaseManager
 from utils.logger import get_logger, redact_secrets
 from utils.security import wrap_untrusted_content
@@ -23,6 +23,16 @@ ModelT = TypeVar("ModelT", bound=BaseModel)
 # ---------------------------------------------------------------------------
 # Structured JSON Output Schemas
 # ---------------------------------------------------------------------------
+class ResumeProjectItemSchema(BaseModel):
+    title: str = ""
+    details: str = ""
+
+
+class ResumeExperienceItemSchema(BaseModel):
+    role: str = ""
+    details: str = ""
+
+
 class ExtractedResumeSchema(BaseModel):
     education: List[str] = Field(default_factory=list)
     graduation_year: Optional[int] = None
@@ -31,9 +41,9 @@ class ExtractedResumeSchema(BaseModel):
     frameworks: List[str] = Field(default_factory=list)
     tools: List[str] = Field(default_factory=list)
     certifications: List[str] = Field(default_factory=list)
-    projects: List[Dict[str, Any]] = Field(default_factory=list)
-    work_experience: List[Dict[str, Any]] = Field(default_factory=list)
-    internship_experience: List[Dict[str, Any]] = Field(default_factory=list)
+    projects: List[ResumeProjectItemSchema] = Field(default_factory=list)
+    work_experience: List[ResumeExperienceItemSchema] = Field(default_factory=list)
+    internship_experience: List[ResumeExperienceItemSchema] = Field(default_factory=list)
     achievements: List[str] = Field(default_factory=list)
 
 
@@ -113,13 +123,15 @@ class LLMClient:
         db: Optional[DatabaseManager] = None,
     ) -> None:
         self.config = config or get_config()
-        self.api_key = (api_key if api_key is not None else self.config.llm_api_key).strip()
+        self.api_key = _clean_secret_value(api_key if api_key is not None else self.config.llm_api_key)
         self.model = (model if model is not None else self.config.llm_model).strip() or "gemini-3.8-flash"
         self.base_url = (base_url if base_url is not None else self.config.llm_base_url).strip()
         self.provider = self._resolve_provider(provider or self.config.llm_provider, self.model, self.base_url)
         self.timeout = float(timeout if timeout is not None else self.config.llm_timeout_seconds)
         self.max_retries = max(0, int(max_retries))
         self.db = db
+        self.last_error: str = ""
+        self.last_used_fallback: bool = not self.is_configured
 
     @staticmethod
     def _resolve_provider(provider: str, model: str, base_url: str) -> str:
@@ -173,12 +185,16 @@ class LLMClient:
         from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=self.api_key)
+        timeout_ms = max(1000, int(self.timeout * 1000))
+        client = genai.Client(
+            api_key=self.api_key,
+            http_options=types.HttpOptions(timeout=timeout_ms),
+        )
         config = types.GenerateContentConfig(
             system_instruction=system_prompt,
             temperature=0.1,
             response_mime_type="application/json",
-            response_schema=schema,
+            response_json_schema=schema.model_json_schema(),
         )
         response = client.models.generate_content(
             model=self.model,
@@ -190,6 +206,26 @@ class LLMClient:
             parts = response.candidates[0].content.parts
             text = "".join(getattr(p, "text", "") for p in parts if getattr(p, "text", None))
         return text or ""
+
+    @staticmethod
+    def _is_non_retryable_api_error(exc: Exception) -> bool:
+        code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+        if isinstance(code, int) and code in (400, 401, 403, 404):
+            return True
+        msg = str(exc).lower()
+        return any(
+            marker in msg
+            for marker in (
+                "api_key_invalid",
+                "api key not valid",
+                "invalid api key",
+                "unauthorized",
+                "permission_denied",
+                "permission denied",
+                "model not found",
+                "is not found for api version",
+            )
+        )
 
     def _call_openai_compatible(self, *, system_prompt: str, user_prompt: str, schema: Type[ModelT]) -> str:
         from openai import OpenAI
@@ -230,10 +266,13 @@ class LLMClient:
     ) -> LLMCallResult:
         """Invoke the configured LLM, enforce JSON schema validation, and retry transient failures."""
         if not self.is_configured:
+            msg = self.config.llm_config_guidance()
+            self.last_error = msg
+            self.last_used_fallback = True
             return LLMCallResult(
                 ok=False,
                 used_fallback=True,
-                error_message="LLM_API_KEY is not configured. Using deterministic fallback.",
+                error_message=msg,
                 provider=self.provider,
                 model=self.model,
             )
@@ -244,6 +283,7 @@ class LLMClient:
         last_err = ""
 
         for attempt in range(attempts):
+            retryable = True
             try:
                 if self.provider == "gemini":
                     raw = self._call_gemini(system_prompt=system_prompt, user_prompt=trimmed_prompt, schema=schema)
@@ -254,6 +294,8 @@ class LLMClient:
                 payload = self._extract_json_payload(raw)
                 validated = schema.model_validate(payload)
                 elapsed_ms = int((time.perf_counter() - start) * 1000)
+                self.last_error = ""
+                self.last_used_fallback = False
                 self._log_db(operation=operation, status="success", duration_ms=elapsed_ms)
                 return LLMCallResult(
                     ok=True,
@@ -267,11 +309,17 @@ class LLMClient:
                 last_err = redact_secrets(f"Structured output validation failed: {exc}")
             except Exception as exc:
                 last_err = redact_secrets(f"LLM API error: {exc}")
+                if self._is_non_retryable_api_error(exc):
+                    retryable = False
 
-            if attempt < attempts - 1:
+            if retryable and attempt < attempts - 1:
                 time.sleep(min(6.0, 0.8 * (2**attempt)))
+            elif not retryable:
+                break
 
         elapsed_ms = int((time.perf_counter() - start) * 1000)
+        self.last_error = last_err
+        self.last_used_fallback = True
         self._log_db(operation=operation, status="failed", duration_ms=elapsed_ms, error_message=last_err)
         return LLMCallResult(
             ok=False,
